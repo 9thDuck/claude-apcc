@@ -807,6 +807,40 @@ test("text: beads-optional nudge and recovery", () => {
   assert.match(recoveryText({ source: "compact", st: freshSession(0), indexTail: "", tokensBefore: 1, beads: true }), /bd show/)
 })
 
+test("text: recovery demands index->plan->beads reconcile, names the checkout, and resolves to the fresh read", () => {
+  const rec = recoveryText({ source: "compact", st: freshSession(0), indexTail: "", tokensBefore: 1, beads: true })
+  // item 1: index.md is a map, then read the active plan artifact and bd show the bead(s)
+  assert.match(rec, /index\.md`? is a map, not the content/)
+  assert.match(rec, /active plan artifact/)
+  assert.match(rec, /`bd show` the active bead\(s\)/)
+  // item 2: the summary is not a fresh read, and disagreement resolves to the fresh read
+  assert.match(rec, /summary is not a freshly read artifact/)
+  assert.match(rec, /fresh read wins/)
+  // item 3: paths are relative to the writing checkout
+  assert.match(rec, /relative to the writing checkout/)
+  assert.match(rec, /primary tree vs worktree/)
+  // plan is found through its index row; a missing plan row is a reported defect, not reconstructed
+  assert.match(rec, /via its index row/)
+  assert.match(rec, /missing plan row is a defect to report/)
+  // required order: map -> plan/bd show -> summary clause -> checkout clause
+  const iMap = rec.indexOf("is a map, not the content")
+  const iPlan = rec.indexOf("active plan artifact")
+  const iBead = rec.indexOf("`bd show` the active bead")
+  const iSummary = rec.indexOf("summary is not a freshly read artifact")
+  const iCheckout = rec.indexOf("relative to the writing checkout")
+  assert.ok(iMap > -1 && iMap < iPlan && iPlan < iBead && iBead < iSummary && iSummary < iCheckout, "recovery contract order")
+})
+
+test("text: persist writes the plan row first and points recovery at it", () => {
+  const nudge = nudgeText({ tokens: 120_000, threshold: 100_000, which: "first", beads: true })
+  assert.match(nudge, /If a plan artifact exists for the active work, append its row first/)
+  assert.match(nudge, /recovery finds the plan through this row/)
+  // the no-beads variant must not leak a `bd` token
+  const noB = nudgeText({ tokens: 120_000, threshold: 100_000, which: "first", beads: false })
+  assert.doesNotMatch(noB, /\bbd\b/)
+  assert.match(noB, /append its row first/)
+})
+
 test("VERSION is semver", () => assert.match(VERSION, /^\d+\.\d+\.\d+$/))
 
 test("gate: a Bash command that mentions a persist path but also deletes/moves/downloads is NOT a persist write", () => {

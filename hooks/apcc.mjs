@@ -538,6 +538,7 @@ export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = 
     "- research or reusable findings -> docs/research/<topic>.md (one ## section per finding)",
     "- in-flight state (where I am, tried/failed, exact next action) -> .opencode/context/session-notes.md (newest on top)",
     "Append one line per unit to .opencode/context/index.md: `| date | slug | destination | one-line summary |` (first, if `.opencode/` is not gitignored yet, run exactly `echo '.opencode/' >> .gitignore` as its own command; a compound command is not accepted while the gate is engaged).",
+    "If a plan artifact exists for the active work, append its row first: `| date | <bead-slug> | <plan path> | one-line what the plan covers |` — recovery finds the plan through this row.",
     "Skip tool output, resolved dead-ends, and anything re-derivable from the repo in seconds.",
     "Then end that reply with the marker as its LAST line: `PERSISTED: <n> units (<slugs>)`, or `PERSISTED: none` if nothing needed saving. If the user asked you to persist, use the manual form exactly: `PERSISTED (manual): <n> units (<slugs>)` (or `PERSISTED (manual): none`). A persist never ends a turn: keep working afterwards.",
     `Skill: ${skill}`,
@@ -573,14 +574,15 @@ export function recoveryText({ source, st, indexTail, tokensBefore, userWords = 
     "Recovery contract:",
     words,
     beads
-      ? "2. Re-read the requirement chain fresh (`bd show` the in-progress bead plus its parent and child beads). Recalled memory is not a recorded requirement."
+      ? "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report) and `bd show` the active bead(s). Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement."
       : untracked
-      ? "2. Re-read the requirements from the repo itself (README, docs, `git log`). Recalled memory is not a recorded requirement."
-      : "2. Re-read the recorded requirements fresh (the context index and the files it points at). Recalled memory is not a recorded requirement.",
-    "3. Your first state claim must cite a freshly read artifact (command output, file, bead), not the summary.",
-    "4. The user's newest message wins over any recovered plan or note.",
+      ? "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report). Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement."
+      : "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report) and the files it points at. Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement.",
+    "3. The summary is not a freshly read artifact: cite a fresh artifact in the first state claim, and on disagreement the fresh read wins and is reported.",
+    "4. Index/summary paths are relative to the writing checkout: read in the checkout the work lives in (primary tree vs worktree) and say which one you read.",
+    "5. The user's newest message wins over any recovered plan or note.",
     source === "compact"
-      ? "5. Before resuming the next step, check it still serves the user's goal and instructions (not just the task list); then continue without waiting for confirmation."
+      ? "6. Before resuming the next step, check it still serves the user's goal and instructions (not just the task list); then continue without waiting for confirmation."
       : "",
   )
   if (userWords?.recent && !userWords.fallback) lines.push("", `User's newest messages (${userWords.shown} of ${userWords.total}, verbatim):`, userWords.recent)
