@@ -140,6 +140,9 @@ test("untracked project: the user's words are saved at compaction and pointed to
   assert.ok(ctx.includes(path.join(r.root, "state", words[0])), "restore points at the words file")
   assert.match(ctx, /never touch the billing table/)
   assert.match(ctx, /nothing was persisted/i)
+  // review I8: there is no anchor block, so recovery must not claim "the anchor above".
+  assert.doesNotMatch(ctx, /anchor above/i)
+  assert.match(ctx, /no task anchor was saved|no saved task/i)
   assert.deepEqual(fs.readdirSync(r.proj), before, "nothing written into the project")
   assert.equal(handle("gate", r.input({ tool_name: "Edit", tool_input: { file_path: path.join(r.proj, "a.ts") } }), r.env, 3), null, "never gated")
   assert.equal(handle("precompact", r.input({ hook_event_name: "PreCompact", agent_id: "sub" }), { ...r.env }, 4), null)

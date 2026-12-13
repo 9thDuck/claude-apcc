@@ -474,7 +474,8 @@ test("e2e: precompact saves the user's words; restore makes reading them contrac
   const wf = userWordsFile(r.proj, "s1", r.env)
   assert.match(fs.readFileSync(wf, "utf8"), /make the UI great[\s\S]*budget is tight/)
   const ctx = handle("restore", r.input({ hook_event_name: "SessionStart", source: "compact" }), r.env, 2000).hookSpecificOutput.additionalContext
-  assert.match(ctx, /1\. The summary paraphrases[\s\S]*Read .*user-words.*all 2 of the user's messages/)
+  assert.match(ctx, /1\. The summary paraphrases[\s\S]*user-words.*2 messages/)
+  assert.doesNotMatch(ctx, /Read .* in full/)
   assert.match(ctx, /budget is tight/)
   assert.doesNotMatch(ctx, /Continue from the next unfinished atomic step/)
   assert.ok(ctx.length <= 9_000)

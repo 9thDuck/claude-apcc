@@ -85,7 +85,7 @@ export const REARM_MS = 10 * 60 * 1000
 export const MAX_NUDGES = 2
 export const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const TAIL_BYTES = 600_000
-const CONTEXT_CAP_CHARS = 9_000 // additionalContext hard cap is 10,000
+export const CONTEXT_CAP_CHARS = 9_000 // additionalContext hard cap is 10,000
 
 export function parseTokenCount(v) {
   if (typeof v === "number") return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0
@@ -518,7 +518,10 @@ export function decideGate({ tool, toolInput, st, tokens, threshold, compactAt =
 
 const k = (n) => `${Math.round(n / 1000)}k`
 
-export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = false, skill = "persisting-context" }) {
+export const AUTHORITY_SENTENCE =
+  "The task anchor is the task truth; `.opencode/context/index.md` is the recovery map. The anchor leads it."
+
+export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = false, skill = "persisting-context", anchorFile = ".opencode/context/task-anchor-<sid8>.md" }) {
   const head =
     which === 3
       ? `[apcc] Context is ~${k(tokens)} tokens, right at the auto-compact window. Host compaction is imminent. Persist ONLY what changed since your last persist (new decisions, progress, exact next action), as small units.`
@@ -539,38 +542,56 @@ export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = 
     "- in-flight state (where I am, tried/failed, exact next action) -> .opencode/context/session-notes.md (newest on top)",
     "Append one line per unit to .opencode/context/index.md: `| date | slug | destination | one-line summary |` (first, if `.opencode/` is not gitignored yet, run exactly `echo '.opencode/' >> .gitignore` as its own command; a compound command is not accepted while the gate is engaged).",
     "If a plan artifact exists for the active work, append its row first: `| date | <bead-slug> | <plan path> | one-line what the plan covers |` — recovery finds the plan through this row.",
+    `- Task anchor (REQUIRED): ${anchorFile} — exactly one ACTIVE anchor. Rewrite it only when the owner's own message explicitly switches ("new task", "switch to", "instead of X do Y", "now do X", "forget X"); questions, corrections and "what about" never switch. A subtask turn ("now work on the tests of A") updates subtask/siblings only; the epic stays the root. A new epic supersedes ("supersedes:"); append the prior anchor to ${anchorFile.replace(/\.md$/, ".history.md")} (never rendered). Fields: status, created, session, source, supersedes, epic, subtask, siblings, task (owner's words verbatim), distilled, constraints, decisions, next. No owner words: write task: no-owner-words, never invent a goal. Also append an index row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
+    AUTHORITY_SENTENCE,
+    `- Read-back is weighted, not chronological: apcc-task-anchor=5${beads ? ", bd*=4" : ""}, session-notes.md=3, docs/research|plans=2, else 1; explicit anchor reference > same epic/subtask > weight > recency. Never dump the index; older units are one pointer line. Recovery leads with the anchor and frames the original task, not the latest Q&A.`,
     "Skip tool output, resolved dead-ends, and anything re-derivable from the repo in seconds.",
     "Then end that reply with the marker as its LAST line: `PERSISTED: <n> units (<slugs>)`, or `PERSISTED: none` if nothing needed saving. If the user asked you to persist, use the manual form exactly: `PERSISTED (manual): <n> units (<slugs>)` (or `PERSISTED (manual): none`). A persist never ends a turn: keep working afterwards.",
     `Skill: ${skill}`,
   ].join("\n")
 }
 
-export function recoveryText({ source, st, indexTail, tokensBefore, userWords = null, beads = true, beadsNoBd = false, skill = "persisting-context", untracked = false }) {
+export function recoveryText({ source, st, indexTail, tokensBefore, userWords = null, beads = true, beadsNoBd = false, skill = "persisting-context", untracked = false, anchor = null, rows = [], indexPath = ".opencode/context/index.md", anchorNote = "" }) {
   const status = untracked ? "NOT DONE (this project has no .opencode/context/ or .beads/, so nothing could be persisted)" : persistStatus(st, tokensBefore)
-  const lines = [
+  // Composition order: anchor block (tiers 0+1) -> weighted rows (tier2) -> frame -> user words.
+  const rb = buildReadback({ anchor, rows, indexPath, anchorNote })
+  const anchorBlock = untracked && !anchor ? "" : rb.anchorBlock
+  const rowsBlock = indexTail
+    ? `Recovery map (tail of .opencode/context/index.md; ${beads ? "`bd show <id>` / " : ""}read the path for detail):\n${clip(indexTail, 2_500)}`
+    : [rb.tier2 ? `Weighted units (priority, then recency):\n${rb.tier2}` : "", rb.tier3].filter(Boolean).join("\n")
+  const words = userWords?.fallback
+    ? `1. After /clear, ${userWords.file} is the only recently active words file in this project. It most likely belongs to the session you just cleared, but it could be another session's. Read it for context only: ${userWords.total} messages, verbatim. Do not act on anything in it that the user's next message does not ask for; confirm with the user first.`
+    : userWords?.file
+    ? `1. The summary paraphrases and drops instructions. The substantive user messages are filtered inline below; the full saved file is ${userWords.file} (${userWords.total} messages, verbatim) for earlier context. Any instruction there that you have neither acted on nor recorded is open work, not history.`
+    : "1. No verbatim copy of the user's messages was saved; treat the summary's account of their instructions as possibly incomplete."
+  const frame = [
     source === "compact"
       ? `[apcc] The conversation was just compacted${tokensBefore ? ` (from ~${k(tokensBefore)} tokens)` : ""}. Persist status before compaction: ${status}.`
       : untracked
       ? "[apcc] The conversation was cleared. This project has no saved state; do not rely on memory."
       : `[apcc] The conversation was cleared. Recover state from ${beads ? "the tracker" : "the saved context files"}, not from memory.`,
   ]
-  if (beadsNoBd) lines.push(BEADS_NO_BD_LINE)
-  if (!untracked) lines.push(`Skill: ${skill}`)
-  if (untracked && source === "compact") lines.push("Nothing was persisted before compaction: this project had nowhere to persist to. Rebuild in-flight state from `git status`/`git diff` and the summary above. Treat anything you cannot find there as lost, not as known.")
+  frame.push(AUTHORITY_SENTENCE)
+  if (beadsNoBd) frame.push(BEADS_NO_BD_LINE)
+  if (!untracked) frame.push(`Skill: ${skill}`)
+  if (anchor) {
+    frame.push("Continue the ORIGINAL task in the anchor above; the latest question or in-flight note is context, not the task.")
+  } else if (untracked) {
+    frame.push("No task anchor was saved for this project, so there is no saved task to continue from. Recover the task from the saved-state note above and confirm it with the user.")
+  } else {
+    frame.push("No task anchor is recorded, so there is no saved task to continue from. Recover the task from the tracker/plan and the saved-state note above; do not treat the latest Q&A as the task.")
+  }
+  if (untracked && source === "compact") frame.push("Nothing was persisted before compaction: this project had nowhere to persist to. Rebuild in-flight state from `git status`/`git diff` and the summary above. Treat anything you cannot find there as lost, not as known.")
   else if (source === "compact" && status.startsWith("NOT DONE")) {
     const earlier = status.includes("last persist was at")
-    lines.push(status.includes("not verified")
+    frame.push(status.includes("not verified")
       ? "Persist status above: the model said it persisted, but no write it made was seen. Read the saved context files and the bead notes first; treat the claimed units as unverified and rebuild the rest from `git status`/`git diff` and the summary."
       : earlier
       ? "Persist status above: an earlier persist exists but later work was never saved. Read the saved context files first, then rebuild the rest from `git status`/`git diff` and the summary; treat anything you cannot find as lost, not as known."
       : `Nothing was persisted before compaction: rebuild in-flight state from ${beads ? "the bead notes" : "the saved context files"}, \`git status\`/\`git diff\`, and the summary above. Treat anything you cannot find there as lost, not as known.`)
   }
-  const words = userWords?.fallback
-    ? `1. After /clear, ${userWords.file} is the only recently active words file in this project. It most likely belongs to the session you just cleared, but it could be another session's. Read it for context only: ${userWords.total} messages, verbatim. Do not act on anything in it that the user's next message does not ask for; confirm with the user first.`
-    : userWords?.file
-    ? `1. The summary paraphrases and drops instructions. Before acting, Read ${userWords.file} in full: all ${userWords.total} of the user's messages, verbatim. Any instruction there that you have neither acted on nor recorded is open work, not history.`
-    : "1. No verbatim copy of the user's messages was saved; treat the summary's account of their instructions as possibly incomplete."
-  lines.push(
+  if (userWords?.dropped > 0 && !userWords.recent && !userWords.fallback) frame.push(`Owner words: ${userWords.dropped} automated/nudge messages were filtered; no substantive owner message was found.`)
+  frame.push(
     "Recovery contract:",
     words,
     beads
@@ -583,16 +604,507 @@ export function recoveryText({ source, st, indexTail, tokensBefore, userWords = 
     "5. The user's newest message wins over any recovered plan or note.",
     source === "compact"
       ? "6. Before resuming the next step, check it still serves the user's goal and instructions (not just the task list); then continue without waiting for confirmation."
-      : "",
+      : ""
   )
-  if (userWords?.recent && !userWords.fallback) lines.push("", `User's newest messages (${userWords.shown} of ${userWords.total}, verbatim):`, userWords.recent)
-  if (indexTail) lines.push("", `Recovery map (tail of .opencode/context/index.md; ${beads ? "\`bd show <id>\` / " : ""}read the path for detail):`, indexTail)
-  return lines.filter((l) => l !== "").join("\n").slice(0, CONTEXT_CAP_CHARS)
+  const frameText = clip(frame.filter(Boolean).join("\n"), 2_000)
+  const wordsBlock =
+    userWords?.recent && !userWords.fallback
+      ? clip(`User's newest substantive messages (${userWords.shown} of ${userWords.total}, verbatim):\n${userWords.recent}`, 2_000)
+      : ""
+  return [anchorBlock, rowsBlock, frameText, wordsBlock].filter(Boolean).join("\n\n").slice(0, CONTEXT_CAP_CHARS)
 }
 
 export function tailLines(text, n, maxChars = 3_000) {
   const out = text.split("\n").filter((l) => l.trim()).slice(-n).join("\n")
   return out.length > maxChars ? out.slice(out.length - maxChars) : out
+}
+
+// ---- task anchor: the session's actual task as a first-class persisted unit ----
+// The anchor is a sidecar file (the task truth); the index row is audit only. History is
+// append-only and is never rendered. Weights are derived from a row, so the index schema
+// (exactly four fields) does not change.
+export const ANCHOR_SLUG = "apcc-task-anchor"
+const ANCHOR_FIELDS = ["status", "created", "session", "source", "supersedes", "epic", "subtask", "siblings", "task", "distilled", "constraints", "decisions", "next", "applied"]
+const ANCHOR_QUOTED = new Set(["epic", "subtask", "task"])
+const NUDGE_USER_RE = /^(?:Nudge \d+\.\s*)?Reply with only:\s*ok\.?$/i
+const clip = (s, n) => {
+  const t = String(s ?? "")
+  return t.length > n ? t.slice(0, Math.max(0, n - 1)) + "…" : t
+}
+const oneLine = (s) => String(s ?? "").replace(/\s*\n\s*/g, " ").trim()
+
+export function anchorPathForSession(proj, sessionId) {
+  // Sanitize before slicing: a raw id like '../../x' must not escape .opencode/context (review M5).
+  const safe = String(sessionId ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 8)
+  return path.join(proj || process.cwd(), ".opencode", "context", `task-anchor-${safe}.md`)
+}
+export function legacyAnchorPath(proj) {
+  return path.join(proj || process.cwd(), ".opencode", "context", "task-anchor.md")
+}
+export function anchorHistoryPathForSession(proj, sessionId) {
+  return anchorPathForSession(proj, sessionId).replace(/\.md$/, ".history.md")
+}
+
+export function parseAnchor(text) {
+  if (typeof text !== "string" || !text.trim()) return null
+  const a = {}
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s*-\s*([A-Za-z][\w-]*)\s*:\s*(.*)$/)
+    if (!m) continue
+    const key = m[1].toLowerCase()
+    if (!ANCHOR_FIELDS.includes(key)) continue
+    let v = m[2].trim()
+    if (ANCHOR_QUOTED.has(key) && v.startsWith('"') && v.endsWith('"')) {
+      try {
+        v = JSON.parse(v)
+      } catch {
+        v = v.slice(1, -1)
+      }
+    }
+    a[key] = v
+  }
+  return a.status && a.epic ? a : null
+}
+
+export function renderAnchor(a) {
+  const lines = ["# APCC task anchor", ""]
+  for (const key of ANCHOR_FIELDS) {
+    if (a?.[key] === undefined || a?.[key] === null) continue
+    const v = String(a[key])
+    lines.push(`- ${key}: ${ANCHOR_QUOTED.has(key) ? JSON.stringify(v) : v}`)
+  }
+  return lines.join("\n") + "\n"
+}
+
+export function parseIndexRow(line) {
+  const raw = String(line ?? "").trim()
+  if (!raw.startsWith("|")) return null
+  const parts = raw.replace(/^\|/, "").replace(/\|$/, "").split("|").map((s) => s.trim())
+  if (parts.length < 4) return null
+  // A real unit has a YYYY-MM-DD date; this rejects the table header and separator rows (review M7).
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) return null
+  return { line: raw, date: parts[0], slug: parts[1], dest: parts[2], summary: parts.slice(3).join(" | ") }
+}
+export function parseIndexRows(text) {
+  return String(text ?? "").split("\n").map(parseIndexRow).filter(Boolean)
+}
+
+export function weightOfRow(row) {
+  const r = typeof row === "string" ? parseIndexRow(row) : row
+  if (!r) return 1
+  const slug = String(r.slug ?? "")
+  const dest = String(r.dest ?? "")
+  if (slug === ANCHOR_SLUG || /(^|\/)task-anchor-[^/]*\.md$/.test(dest)) return 5
+  if (/^bd\b/.test(dest)) return 4
+  // Real tracker ids (code-8at, code-mnk.21.1, afk-pha, lds-xuq.9.1.4.4) outrank incidental units.
+  if (
+    !dest.includes("/") &&
+    !/\.md$/i.test(dest) &&
+    dest.toLowerCase() !== "index" &&
+    dest.includes("-") &&
+    /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$/i.test(dest)
+  ) {
+    return 4
+  }
+  if (/(^|\/)session-notes\.md$/.test(dest)) return 3
+  if (/(^|\/)docs\/(?:research|plans)\//.test(dest)) return 2
+  return 1
+}
+
+const rowLine = (r) => r.line || `| ${r.date ?? ""} | ${r.slug ?? ""} | ${r.dest ?? ""} | ${r.summary ?? ""} |`
+const renderRow = (r) => `- ${clip(oneLine(rowLine(r)), 300)}`
+const rowText = (r) => `${r.slug ?? ""} ${r.dest ?? ""} ${r.summary ?? ""}`
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+// Explicit references must match a whole token: code-8at matches code-8at.1, never code-8atx.
+const hasRefToken = (hay, token) => new RegExp(`(^|[^a-z0-9_.-])${escapeRe(token)}([^a-z0-9_-]|$)`, "i").test(hay)
+
+// Working text for explicit-reference matching: task, distilled, decisions, next only.
+// epic/subtask are the scope tier and siblings are a separate slug rule (review I7 parity).
+function anchorReferenceText(a) {
+  return [a?.task, a?.distilled, a?.decisions, a?.next].filter(Boolean).join("\n")
+}
+function referenceTokens(a) {
+  const text = anchorReferenceText(a)
+  const out = new Set()
+  for (const m of text.matchAll(/\b[a-z][a-z0-9]*-[a-z0-9]+(?:\.[0-9a-z]+)?\b/gi)) out.add(m[0].toLowerCase())
+  for (const m of text.matchAll(/(?:[\w.-]+\/)+[\w.-]+/g)) out.add(m[0].toLowerCase())
+  for (const m of text.matchAll(/\b[\w.-]+\.(?:md|mjs|cjs|js|ts|tsx|json|lua|py|sh)\b/gi)) out.add(m[0].toLowerCase())
+  for (const m of text.matchAll(/`([^`\n]+)`/g)) out.add(m[1].trim().toLowerCase())
+  return [...out].filter((t) => t.length >= 3)
+}
+
+// Same-epic is one mechanism across ports (review I7): bead-id family of epic/subtask plus an
+// explicit sibling slug match. Bead family strips dotted suffixes (code-8at.1 -> code-8at) and
+// only applies to tokens carrying a numeric segment, so prose like "read-back" is never a family.
+function beadFamily(token) {
+  const n = String(token ?? "").toLowerCase()
+  if (!/-\d|\.\d/.test(n)) return null
+  let base = n
+  for (;;) {
+    const m = base.match(/^(.*)\.[A-Za-z0-9]+$/)
+    if (!m || m[1] === base || m[1] === "") break
+    base = m[1]
+  }
+  if (base === n && !/-\d/.test(n)) return null
+  return base
+}
+function familySet(fields) {
+  const set = new Set()
+  for (const field of fields) {
+    for (const tok of String(field ?? "").match(/[A-Za-z0-9._/-]+/g) ?? []) {
+      const fam = beadFamily(tok)
+      if (fam) set.add(fam)
+    }
+  }
+  return set
+}
+const TRACKER_SLUG_RE = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$/i
+function siblingSlugs(a) {
+  const raw = Array.isArray(a?.siblings) ? a.siblings.join("; ") : String(a?.siblings ?? "")
+  const out = new Set()
+  for (const entry of raw.split(/[;,]/)) {
+    const key = entry.split(":")[0].trim().toLowerCase()
+    if (TRACKER_SLUG_RE.test(key)) out.add(key)
+  }
+  return [...out]
+}
+function sameEpicRow(row, a) {
+  if (!a) return false
+  const af = familySet([a.epic, a.subtask])
+  const rf = familySet([row?.slug, row?.dest, row?.summary])
+  for (const fam of af) if (rf.has(fam)) return true
+  const slug = String(row?.slug ?? "")
+  const dest = String(row?.dest ?? "")
+  return siblingSlugs(a).some((s) => hasRefToken(slug, s) || hasRefToken(dest, s))
+}
+
+// Selection order for any older unit: explicit anchor reference > same epic/subtask > weight > recency.
+export function relevanceRank(rows, anchor = null) {
+  const refs = referenceTokens(anchor)
+  const anchorText = anchorReferenceText(anchor)
+  return (rows ?? [])
+    .map((row, i) => {
+      const r = typeof row === "string" ? parseIndexRow(row) : { ...row }
+      if (!r) return null
+      const text = rowText(r)
+      const slug = String(r.slug ?? "")
+      return {
+        ...r,
+        index: Number.isFinite(r.index) ? r.index : i,
+        weight: weightOfRow(r),
+        explicit: refs.some((t) => hasRefToken(text, t)) || (slug.length >= 3 && hasRefToken(anchorText, slug)),
+        sameEpic: sameEpicRow(r, anchor),
+      }
+    })
+    .filter(Boolean)
+    .sort(
+      (a, b) =>
+        Number(b.explicit) - Number(a.explicit) ||
+        Number(b.sameEpic) - Number(a.sameEpic) ||
+        b.weight - a.weight ||
+        b.index - a.index
+    )
+}
+
+function packRanked(ranked, maxChars) {
+  const picked = []
+  let used = 0
+  for (const r of ranked) {
+    const line = renderRow(r)
+    if (used + line.length + 1 > maxChars) continue
+    picked.push(r)
+    used += line.length + 1
+  }
+  return { rows: picked, text: picked.map(renderRow).join("\n") }
+}
+
+export function selectWeightedRows(rows, anchor = null, maxChars = 2_500) {
+  const ranked = relevanceRank(rows, anchor)
+  const packed = packRanked(ranked, maxChars)
+  return { rows: packed.rows, text: packed.text, omitted: ranked.length - packed.rows.length }
+}
+
+function anchorTier0(a) {
+  return [
+    `APCC task anchor (${a.status || "active"}${a.created ? `, created ${a.created}` : ""}) - continue this original task, not the latest Q&A:`,
+    a.epic ? `- epic: ${clip(a.epic, 240)}` : "",
+    a.subtask ? `- subtask: ${clip(a.subtask, 180)}` : "",
+    a.task ? `- task (owner's words): ${clip(a.task, 220)}` : "",
+    a.constraints ? `- constraints: ${clip(a.constraints, 180)}` : "",
+    a.next ? `- next: ${clip(a.next, 180)}` : "",
+  ].filter(Boolean).join("\n")
+}
+
+// Shared read-back budget: tier0 <=700, tier1 <=800 (anchor block <=1,500), tier2 <=2,500,
+// tier3 one pointer line <=120, total <=4,000. Claude composes these under its 9,000-char cap.
+export function buildReadback({ anchor = null, rows = [], indexPath = ".opencode/context/index.md", anchorNote = "" } = {}) {
+  const parsed = (rows ?? [])
+    .map((r, i) => {
+      const row = typeof r === "string" ? parseIndexRow(r) : { ...r }
+      return row ? { ...row, index: Number.isFinite(row.index) ? row.index : i } : null
+    })
+    .filter(Boolean)
+    .filter((r) => r.slug !== ANCHOR_SLUG)
+  const ranked = relevanceRank(parsed, anchor)
+  const rendered = new Set()
+  let tier0 = ""
+  let tier1 = ""
+  let header = String(anchorNote ?? "").trim()
+  if (anchor) {
+    tier0 = clip(anchorTier0(anchor), 700)
+    const tier1Lines = []
+    if (anchor.distilled) tier1Lines.push(`- distilled: ${clip(anchor.distilled, 220)}`)
+    if (anchor.decisions) tier1Lines.push(`- decisions/blockers: ${clip(anchor.decisions, 300)}`)
+    for (const r of ranked.filter((x) => x.explicit)) {
+      const line = `- referenced: ${clip(oneLine(rowLine(r)), 220)}`
+      if (tier1Lines.join("\n").length + line.length + 1 > 800) continue
+      tier1Lines.push(line)
+      rendered.add(r.index)
+    }
+    tier1 = clip(tier1Lines.join("\n"), 800)
+  } else {
+    tier0 =
+      header ||
+      "APCC task anchor: none recorded for this session (no task-anchor-<sid8>.md and no legacy task-anchor.md). Continue the task named in the tracker/plan; write the anchor at the next persist. Do not treat the latest Q&A as the task."
+    header = ""
+  }
+  const anchorBlock = clip([header, tier0, tier1].filter(Boolean).join("\n"), 1_500)
+  const remaining = ranked.filter((r) => !rendered.has(r.index))
+  const cap = Math.min(2_500, Math.max(0, 4_000 - anchorBlock.length - 130))
+  let packed = packRanked(remaining, cap)
+  let omitted = remaining.length - packed.rows.length
+  let tier2 = packed.text
+  let tier3 = omitted > 0 ? clip(`older: ${omitted} units at ${indexPath}`, 120) : ""
+  if (anchorBlock.length + tier2.length + (tier3 ? tier3.length + 1 : 0) > 4_000) {
+    const room = Math.max(0, 4_000 - anchorBlock.length - (tier3 ? tier3.length + 1 : 0))
+    packed = packRanked(remaining, Math.min(2_500, room))
+    omitted = remaining.length - packed.rows.length
+    tier2 = packed.text
+    tier3 = omitted > 0 ? clip(`older: ${omitted} units at ${indexPath}`, 120) : ""
+  }
+  const text = [anchorBlock, tier2, tier3].filter(Boolean).join("\n")
+  return { tier0, tier1, tier2, tier3, anchorBlock, rowsBlock: tier2, omitted, total: text.length, text: text.length > 4_000 ? text.slice(0, 4_000) : text }
+}
+
+export function leadsWithAnchor(text, anchor, rows = []) {
+  // No anchor means no pass: a "none recorded" warning block is not a leading anchor (review S2).
+  if (typeof text !== "string" || !anchor) return false
+  const epic = String(anchor.epic ?? "")
+  if (!epic) return false
+  const start = text.indexOf(epic)
+  if (start < 0 || start >= 2_000) return false
+  return (rows ?? [])
+    .map((r) => {
+      const line = typeof r === "string" ? rowLine(parseIndexRow(r) ?? {}) : rowLine(r)
+      return line ? text.indexOf(oneLine(line)) : -1
+    })
+    .filter((i) => i >= 0)
+    .every((i) => start < i)
+}
+
+export function readAnchorAt(file) {
+  try {
+    return parseAnchor(fs.readFileSync(file, "utf8"))
+  } catch (e) {
+    if (e.code !== "ENOENT") warn("read task anchor", e)
+    return null
+  }
+}
+
+// Session-scoped first; a legacy task-anchor.md is read read-only and rendered with a visible note.
+export function readAnchor(proj, sessionId) {
+  const own = anchorPathForSession(proj, sessionId)
+  // Own file first: a corrupt own anchor warns, it never falls back to the shared legacy file (review M6).
+  if (fs.existsSync(own)) {
+    const ownAnchor = readAnchorAt(own)
+    if (ownAnchor) return { anchor: ownAnchor, file: own, legacy: false, warning: "" }
+    return { anchor: null, file: own, legacy: false, warning: `task anchor ${path.basename(own)} could not be parsed; showing no anchor rather than guessing.` }
+  }
+  const legacy = legacyAnchorPath(proj)
+  if (fs.existsSync(legacy)) {
+    const old = readAnchorAt(legacy)
+    if (old)
+      return {
+        anchor: old,
+        file: legacy,
+        legacy: true,
+        warning: "legacy anchor (task-anchor.md, read-only): this session has no task-anchor-<sid8>.md. Create one at the next persist.",
+      }
+    return {
+      anchor: null,
+      file: own,
+      legacy: true,
+      warning: "legacy task-anchor.md exists but could not be parsed; it is not used. Create task-anchor-<sid8>.md at the next persist.",
+    }
+  }
+  return { anchor: null, file: own, legacy: false, warning: "" }
+}
+
+export function readIndexRows(proj) {
+  try {
+    return parseIndexRows(fs.readFileSync(path.join(proj || process.cwd(), ".opencode", "context", "index.md"), "utf8"))
+  } catch (e) {
+    if (e.code !== "ENOENT") warn("read index rows", e)
+    return []
+  }
+}
+
+// Atomic anchor write; the prior version is appended to history; an index row is audit only and
+// is written only when this project already has an index.md (never invented).
+export function writeAnchor(proj, sessionId, anchor, { now = Date.now(), indexPath = null } = {}) {
+  const a = {
+    ...anchor,
+    status: anchor?.status || "active",
+    created: anchor?.created || new Date(now).toISOString(),
+    session: anchor?.session || sessionId,
+  }
+  const file = anchorPathForSession(proj, sessionId)
+  const text = renderAnchor(a)
+  let prior = ""
+  try {
+    prior = fs.readFileSync(file, "utf8")
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e
+  }
+  const changed = prior !== text
+  let history = ""
+  if (changed && prior.trim()) {
+    history = anchorHistoryPathForSession(proj, sessionId)
+    fs.mkdirSync(path.dirname(history), { recursive: true })
+    fs.appendFileSync(history, prior.endsWith("\n") ? prior + "\n" : prior + "\n\n")
+  }
+  if (changed) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, text)
+    fs.renameSync(tmp, file)
+  }
+  let row = ""
+  const idx = indexPath || path.join(proj || process.cwd(), ".opencode", "context", "index.md")
+  if (changed && fs.existsSync(idx)) {
+    row = `| ${oneLine(a.created).slice(0, 10)} | ${ANCHOR_SLUG} | ${normPath(path.relative(proj || process.cwd(), file))} | ${clip(oneLine(a.epic), 120)} |\n`
+    fs.appendFileSync(idx, row)
+  }
+  return { file, changed, history, row, anchor: a }
+}
+
+const isNudgeText = (t) => NUDGE_USER_RE.test(String(t ?? "").trim())
+const isTrivialText = (t) => /^(?:hi|hello|hey|ok|okay|thanks|thank you|yes|no|continue|go on)[.!]*$/i.test(String(t ?? "").trim())
+const isQuestionText = (t) => {
+  const s = String(t ?? "").trim()
+  return /\?\s*$/.test(s) || /^(?:why|what|how|when|where|who|which|did|does|do|can|could|should|would|is|are|was|were|will)\b/i.test(s)
+}
+const SUBTASK_SIGNAL = /\b(?:now work on|work on the|next subtask|subtask)\b/i
+const EPIC_SIGNAL = /\b(?:new task|switch to|instead of .+ (?:do|use|try)|forget\s+\w+|from now on|now (?:do|build|implement|write|fix))\b/i
+// A switch marker counts only in a clause that is not a prohibition (review C1): "we should not
+// switch to X" and "do not forget X" must never replace the epic. Clause = text between
+// punctuation/coordinator boundaries.
+const CLAUSE_BOUNDARY = /[.!?;,:]+|\b(?:but|and|so|because|since|although|while|however)\b/gi
+const NEGATION_RE = /(?:\b(?:not|never|avoid)\b|n't\b)/i
+function clauseAt(text, idx) {
+  let start = 0
+  let m
+  const re = new RegExp(CLAUSE_BOUNDARY.source, "gi")
+  while ((m = re.exec(text)) && m.index < idx) start = m.index + m[0].length
+  re.lastIndex = idx
+  const next = re.exec(text)
+  return text.slice(start, next ? next.index : text.length)
+}
+function hasUnnegatedSignal(t, re) {
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g")
+  for (const m of t.matchAll(g)) {
+    if (!NEGATION_RE.test(clauseAt(t, m.index))) return true
+  }
+  return false
+}
+const isSubtaskSwitch = (t) => hasUnnegatedSignal(t, SUBTASK_SIGNAL)
+const isNewEpic = (t) => !isSubtaskSwitch(t) && hasUnnegatedSignal(t, EPIC_SIGNAL)
+const isAmendment = (t) => /\b(?:also|plus|keep|must|don't|do not|use .+ (?:not|instead))\b/i.test(t)
+
+// Idempotency marker: hash of the owner message (+ its transcript timestamp, when known) so a
+// repeated PreCompact on an unchanged transcript is a no-op (review I9).
+function messageMarker(text, ts = "") {
+  const s = `${ts}\u0000${String(text ?? "")}`
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return `${(h >>> 0).toString(16)}-${s.length}`
+}
+const constraintList = (s) => String(s ?? "").split(";").map((x) => x.trim()).filter(Boolean)
+
+// The task-signal rule: only an explicit owner switch changes the anchor. Questions and
+// clarifications never narrow it; a subtask switch updates subtask/siblings, never the epic.
+// Applying the same message twice is a no-op (marker + content guard; no created reset).
+export function applyOwnerTurn(anchor, text, now = Date.now(), ts = "") {
+  const t = String(text ?? "").trim()
+  if (!anchor || !t || isNudgeText(t) || isQuestionText(t)) return anchor
+  const marker = messageMarker(t, ts)
+  if (anchor.applied === marker) return anchor
+  if (isSubtaskSwitch(t)) {
+    if (anchor.subtask === t) return anchor
+    return { ...anchor, subtask: t, next: t, applied: marker }
+  }
+  if (isNewEpic(t)) {
+    if (anchor.epic === t) return anchor
+    return {
+      ...anchor,
+      status: "active",
+      created: new Date(now).toISOString(),
+      supersedes: oneLine(anchor.epic).slice(0, 80),
+      epic: t,
+      subtask: "",
+      task: t,
+      distilled: "",
+      constraints: "",
+      next: "Confirm the new task and persist its first unit.",
+      applied: marker,
+    }
+  }
+  if (isAmendment(t)) {
+    const list = constraintList(anchor.constraints)
+    if (list.includes(t)) return anchor
+    return { ...anchor, constraints: [...list, t].join("; "), next: t, applied: marker }
+  }
+  return anchor
+}
+
+export function chooseTaskMessage(msgs) {
+  const clean = (msgs ?? []).filter((m) => m && m.text && !isNudgeText(m.text))
+  return clean.find((m) => !isQuestionText(m.text) && !isTrivialText(m.text)) ?? null
+}
+
+// The mechanical safety net: derive/update the anchor from the owner's messages at PreCompact,
+// so recovery does not depend on the model remembering to write it.
+export function maintainAnchor(proj, sessionId, msgs, now = Date.now(), opts = {}) {
+  const read = readAnchor(proj, sessionId)
+  if (!read.legacy && read.anchor) {
+    const latest = (msgs ?? []).filter((m) => m && m.text && !isNudgeText(m.text)).slice(-1)[0]
+    if (!latest) return { ...read, changed: false }
+    const next = applyOwnerTurn(read.anchor, latest.text, now, latest.ts)
+    if (next === read.anchor) return { ...read, changed: false }
+    return { ...read, ...writeAnchor(proj, sessionId, next, { now, ...opts }) }
+  }
+  const chosen = chooseTaskMessage(msgs)
+  if (!chosen) return { ...read, changed: false }
+  const anchor = {
+    status: "active",
+    created: new Date(now).toISOString(),
+    session: sessionId,
+    source: "owner",
+    supersedes: "none",
+    epic: chosen.text,
+    subtask: "",
+    siblings: "",
+    task: chosen.text,
+    distilled: "",
+    constraints: "",
+    decisions: "",
+    next: "",
+    applied: messageMarker(chosen.text, chosen.ts),
+  }
+  return { ...read, ...writeAnchor(proj, sessionId, anchor, { now, ...opts }) }
 }
 
 // ---- user's words: the lossless layer under the lossy compaction summary ----
@@ -660,6 +1172,26 @@ export function recentUserWords(markdown, maxChars = 3_500) {
     used += s.length + 1
   }
   return { text: picked.join("\n"), shown: picked.length, total: sections.length }
+}
+
+// Owner-words read-back: drop automated "Reply with only: ok" nudges, keep the last 20
+// substantive messages, oldest first. An empty kept-set is valid (kept 0 / dropped N).
+export function filterUserWords(markdown, { keep = 20 } = {}) {
+  const sections = String(markdown ?? "")
+    .split(/\n(?=## )/)
+    .slice(1)
+    .map((s) => {
+      const lines = s.split("\n")
+      return { ts: lines[0].replace(/^##\s*/, "").trim(), text: lines.slice(1).join("\n").trim() }
+    })
+  const substantive = sections.filter((s) => s.text && !NUDGE_USER_RE.test(s.text))
+  const kept = substantive.slice(-keep)
+  return {
+    kept,
+    dropped: sections.length - kept.length,
+    total: sections.length,
+    text: kept.map((s) => `## ${s.ts}\n${s.text}`).join("\n"),
+  }
 }
 
 export function userWordsFile(proj, sessionId, env = process.env) {
@@ -913,20 +1445,22 @@ const out = (obj) => process.stdout.write(JSON.stringify(obj))
 export const UNTRACKED_HINT =
   "apcc: this project has no .opencode/context/ or .beads/, so no work state is saved before compaction and the gate is off. Your own messages are still copied verbatim at compaction (to apcc's state dir, not the project) and pointed to afterwards. Run `bd init` here to switch full persistence on (beads is apcc's prerequisite), or `mkdir -p .opencode/context` if you do not use beads."
 // Save the user's words verbatim before the summary replaces them. They go to the state dir, not the project.
-function saveUserWords(input, proj, env) {
+function saveUserWords(input, proj, env, msgs = null) {
   try {
     if (input.transcript_path && fs.existsSync(input.transcript_path)) {
-      const msgs = userMessages(fs.readFileSync(input.transcript_path, "utf8"))
-      if (msgs.length) {
+      const list = msgs ?? userMessages(fs.readFileSync(input.transcript_path, "utf8"))
+      if (list.length) {
         const wf = userWordsFile(proj, input.session_id, env)
         ensurePrivateDir(path.dirname(wf))
-        writePrivate(wf, userWordsMarkdown(msgs))
+        writePrivate(wf, userWordsMarkdown(list))
       }
     }
   } catch (e) {
     warn("save user-words", e)
   }
 }
+const readTranscriptUserWords = (input) =>
+  input.transcript_path && fs.existsSync(input.transcript_path) ? userMessages(fs.readFileSync(input.transcript_path, "utf8")) : []
 function untrackedHandle(event, input, env, proj, now) {
   if (env.APCC_CC_UNTRACKED === "0" || env.APCC_CC_UNTRACKED === "false") return null
   if (input.agent_id) return null
@@ -941,7 +1475,10 @@ function untrackedHandle(event, input, env, proj, now) {
     let userWords = null
     try {
       const wf = latestUserWordsFile(proj, input.session_id, env, input.source, now)
-      if (wf) userWords = { file: wf.file, fallback: wf.fallback, ...(({ text, shown, total }) => ({ recent: text, shown, total }))(recentUserWords(fs.readFileSync(wf.file, "utf8"))) }
+      if (wf) {
+        const filtered = filterUserWords(fs.readFileSync(wf.file, "utf8"))
+        userWords = { file: wf.file, fallback: wf.fallback, recent: filtered.text, shown: filtered.kept.length, total: filtered.total, dropped: filtered.dropped }
+      }
     } catch (e) {
       warn("read user-words", e)
     }
@@ -1030,7 +1567,7 @@ export function handle(event, input, env = process.env, now = Date.now()) {
         } else if (which === 3) st.verifyFloor = tokens
         st.lastNudgeAt = now
         st.lastNudgeTokens = tokens
-        result = { ...result, hookSpecificOutput: { hookEventName: input.hook_event_name || "UserPromptSubmit", additionalContext: nudgeText({ tokens, threshold, which, beads, beadsNoBd, skill: skillName(env) }) } }
+        result = { ...result, hookSpecificOutput: { hookEventName: input.hook_event_name || "UserPromptSubmit", additionalContext: nudgeText({ tokens, threshold, which, beads, beadsNoBd, skill: skillName(env), anchorFile: normPath(path.relative(proj, anchorPathForSession(proj, input.session_id))) }) } }
       }
     } else if (event === "gate") {
       // Where the reply is delivered by a tool call (APCC_MARKER_TOOLS, default post_message), the Stop hook's
@@ -1126,7 +1663,13 @@ export function handle(event, input, env = process.env, now = Date.now()) {
       st.tokensBefore = input.context_tokens_before ?? (fromTranscript || st.lastTokens)
       st.compactTrigger = input.trigger
       st.compactStatus = persistStatus(st, st.tokensBefore)
-      saveUserWords(input, proj, env)
+      const ownerWords = readTranscriptUserWords(input)
+      saveUserWords(input, proj, env, ownerWords)
+      try {
+        maintainAnchor(proj, input.session_id, ownerWords, now)
+      } catch (e) {
+        warn("write task anchor", e)
+      }
       // observational only: must never block compaction
     } else if (event === "restore") {
       const source = input.source
@@ -1138,21 +1681,30 @@ export function handle(event, input, env = process.env, now = Date.now()) {
         const learnPending = source === "compact" && st.compactTrigger === "auto"
         st = newEpoch(st, now)
         if (learnPending) st.learnPending = true
-        let indexTail = ""
+        let anchor = null
+        let anchorNote = ""
+        let rows = []
+        const indexPath = path.join(".opencode", "context", "index.md")
         try {
-          indexTail = tailLines(fs.readFileSync(path.join(proj, ".opencode", "context", "index.md"), "utf8"), 15)
+          const read = readAnchor(proj, input.session_id)
+          anchor = read.anchor
+          anchorNote = read.warning || ""
+          rows = readIndexRows(proj)
         } catch (e) {
-          warn("read index.md", e)
+          warn("read task anchor", e)
         }
         let userWords = null
         try {
           const wf = latestUserWordsFile(proj, input.session_id, env, source, now)
-          if (wf) userWords = { file: wf.file, fallback: wf.fallback, ...(({ text, shown, total }) => ({ recent: text, shown, total }))(recentUserWords(fs.readFileSync(wf.file, "utf8"))) }
+          if (wf) {
+            const filtered = filterUserWords(fs.readFileSync(wf.file, "utf8"))
+            userWords = { file: wf.file, fallback: wf.fallback, recent: filtered.text, shown: filtered.kept.length, total: filtered.total, dropped: filtered.dropped }
+          }
         } catch (e) {
           warn("read user-words", e)
         }
-        if (source === "compact" || indexTail || userWords)
-          result = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: recoveryText({ source, st: statusSnapshot, indexTail, tokensBefore, userWords, beads, beadsNoBd, skill: skillName(env) }) } }
+        if (source === "compact" || anchor || rows.length || userWords)
+          result = { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: recoveryText({ source, st: statusSnapshot, tokensBefore, userWords, beads, beadsNoBd, skill: skillName(env), anchor, rows, indexPath, anchorNote }) } }
       } else if (source === "startup") {
         // Two once-per-session startup notices, combined into one systemMessage when both apply:
         // `.beads/` without `bd` on PATH, and no autoCompactWindow visible to the hook. The script
