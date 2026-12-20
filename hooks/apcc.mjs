@@ -531,22 +531,25 @@ export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = 
   return [
     head,
     ...(beadsNoBd ? [BEADS_NO_BD_LINE] : []),
-    "Save what compaction would lose, as small linked units (one fact each; what + why + state + next action):",
+    "Save what compaction would lose, as small linked units (one fact each; what + why + state + next):",
     ...(beads
       ? [
-          "- progress / blocker / decision / next action on the bead you are working on -> `bd note <id> --stdin` (REQUIRED whenever a bead is in play: recovery re-reads beads first, so state kept only in session-notes is easy to miss)",
-          '- durable decision -> `bd create "Decision: <slug>" -t decision`',
+          '- ATOMIC UNIT = ONE bead: `bd create "<title>" -t decision|spike|task --stdin --json` (body <= ~1.2 KB); link `bd dep add`/`bd dep relate`; read one with `bd show <id>`; one unit per bead',
+          "- progress/blocker/next on the bead -> short `bd note <id> --stdin` (summary + pointer; REQUIRED when a bead is in play)",
         ]
-      : []),
-    "- research or reusable findings -> docs/research/<topic>.md (one ## section per finding)",
-    "- in-flight state (where I am, tried/failed, exact next action) -> .opencode/context/session-notes.md (newest on top)",
-    "Append one line per unit to .opencode/context/index.md: `| date | slug | destination | one-line summary |` (first, if `.opencode/` is not gitignored yet, run exactly `echo '.opencode/' >> .gitignore` as its own command; a compound command is not accepted while the gate is engaged).",
+      : [
+          "- ATOMIC UNIT = ONE file per unit under .opencode/context/units/<slug>.md (slug/date/kind/summary/parent/depends-on/supersedes/see + --- + body <= ~1.2 KB)",
+        ]),
+    "- research/reusable knowledge -> one unit per finding (bead); long reports in docs/research/<topic>.md or .opencode/context/reports/<slug>.md, linked, never inlined",
+    "- CONDENSED, no lost detail: facts + evidence pointers (file:line, commit, command); never drop a decision, constraint, next action or uncertainty — split into linked units or link a report",
+    "- in-flight state (where I am, tried/failed, exact next) -> .opencode/context/session-notes.md (newest on top, summary + pointer; capped ~24 KB, older in session-notes.history.md)",
+    "Append one index line per unit to .opencode/context/index.md: `| date | slug | destination | summary (<=200 chars) | links |`; links e.g. `parent:x,depends-on:y,see:z` or `-`; 4-col rows still valid (gitignore `.opencode/`: `echo '.opencode/' >> .gitignore`).",
+    `${beads ? "Recovery reads ONE unit at a time (`bd show <id>` / one unit file), never the whole index or a topic doc; follow links/deps only as needed." : "Recovery reads ONE unit at a time (one unit file), never the whole index or a topic doc; follow links only as needed."}`,
     "If a plan artifact exists for the active work, append its row first: `| date | <bead-slug> | <plan path> | one-line what the plan covers |` — recovery finds the plan through this row.",
-    `- Task anchor (REQUIRED): ${anchorFile} — exactly one ACTIVE anchor. Rewrite it only when the owner's own message explicitly switches ("new task", "switch to", "instead of X do Y", "now do X", "forget X"); questions, corrections and "what about" never switch. A subtask turn ("now work on the tests of A") updates subtask/siblings only; the epic stays the root. A new epic supersedes ("supersedes:"); append the prior anchor to ${anchorFile.replace(/\.md$/, ".history.md")} (never rendered). Fields: status, created, session, source, supersedes, epic, subtask, siblings, task (owner's words verbatim), distilled, constraints, decisions, next. No owner words: write task: no-owner-words, never invent a goal. Also append an index row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
+    `- Task anchor (REQUIRED): ${anchorFile} — one ACTIVE anchor. Rewrite only when the owner's own message explicitly switches ("new task", "switch to", "instead of X do Y", "now do X", "forget X"); questions/corrections never. Subtask turn -> subtask/siblings, epic stays the root. New epic -> supersedes:, prior appended to ${anchorFile.replace(/\.md$/, ".history.md")}. Fields: status, created, session, source, supersedes, epic, subtask, siblings, task (verbatim), distilled, constraints, decisions, next; no owner words -> task: no-owner-words. Row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
     AUTHORITY_SENTENCE,
-    `- Read-back is weighted, not chronological: apcc-task-anchor=5${beads ? ", bd*=4" : ""}, session-notes.md=3, docs/research|plans=2, else 1; explicit anchor reference > same epic/subtask > weight > recency. Never dump the index; older units are one pointer line. Recovery leads with the anchor and frames the original task, not the latest Q&A.`,
-    "Skip tool output, resolved dead-ends, and anything re-derivable from the repo in seconds.",
-    "Then end that reply with the marker as its LAST line: `PERSISTED: <n> units (<slugs>)`, or `PERSISTED: none` if nothing needed saving. If the user asked you to persist, use the manual form exactly: `PERSISTED (manual): <n> units (<slugs>)` (or `PERSISTED (manual): none`). A persist never ends a turn: keep working afterwards.",
+    `- Read-back weighted: apcc-task-anchor=5${beads ? ", bd*=4" : ""}, session-notes.md=3, research|plans|units=2, else 1; explicit anchor reference > same epic/subtask > weight > recency. Never dump the index; older units are one pointer.`,
+    "Then end that reply with the marker as its LAST line: `PERSISTED: <n> units (<slugs>)` or `PERSISTED: none`; if asked to persist use the manual form exactly: `PERSISTED (manual): <n> units (<slugs>)` or `PERSISTED (manual): none`. A persist never ends a turn.",
     `Skill: ${skill}`,
   ].join("\n")
 }
@@ -595,10 +598,10 @@ export function recoveryText({ source, st, indexTail, tokensBefore, userWords = 
     "Recovery contract:",
     words,
     beads
-      ? "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report) and `bd show` the active bead(s). Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement."
+      ? "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report) and `bd show` the active bead(s). Read ONE unit at a time (`bd show <id>` for one bead, or one unit file), following links/deps only as far as the task needs; never read a whole topic doc, report, archive, or history file unless the task requires it. Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement."
       : untracked
-      ? "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report). Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement."
-      : "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report) and the files it points at. Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement.",
+      ? "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report). Read ONE unit at a time (one unit file), following links only as far as the task needs; never read a whole topic doc, report, archive, or history file unless the task requires it. Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement."
+      : "2. `.opencode/context/index.md` is a map, not the content: read it, then the active plan artifact (via its index row; a missing plan row is a defect to report) and the files it points at. Read ONE unit at a time (one unit file), following links only as far as the task needs; never read a whole topic doc, report, archive, or history file unless the task requires it. Do not continue the next action until that reconcile is done. Recalled memory is not a recorded requirement.",
     "3. The summary is not a freshly read artifact: cite a fresh artifact in the first state claim, and on disagreement the fresh read wins and is reported.",
     "4. Index/summary paths are relative to the writing checkout: read in the checkout the work lives in (primary tree vs worktree) and say which one you read.",
     "5. The user's newest message wins over any recovered plan or note.",
@@ -683,7 +686,11 @@ export function parseIndexRow(line) {
   if (parts.length < 4) return null
   // A real unit has a YYYY-MM-DD date; this rejects the table header and separator rows (review M7).
   if (!/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) return null
-  return { line: raw, date: parts[0], slug: parts[1], dest: parts[2], summary: parts.slice(3).join(" | ") }
+  // 4-column rows stay valid; a 5th data column carries links refs.
+  const hasLinks = parts.length >= 5
+  const summary = hasLinks ? parts.slice(3, -1).join(" | ") : parts.slice(3).join(" | ")
+  const links = hasLinks ? parts[parts.length - 1] : ""
+  return { line: raw, date: parts[0], slug: parts[1], dest: parts[2], summary, links }
 }
 export function parseIndexRows(text) {
   return String(text ?? "").split("\n").map(parseIndexRow).filter(Boolean)
@@ -707,13 +714,15 @@ export function weightOfRow(row) {
     return 4
   }
   if (/(^|\/)session-notes\.md$/.test(dest)) return 3
-  if (/(^|\/)docs\/(?:research|plans)\//.test(dest)) return 2
+  if (/(^|\/)docs\/(?:research|plans)\//.test(dest) || /(^|\/)context\/units\//.test(dest)) return 2
   return 1
 }
 
-const rowLine = (r) => r.line || `| ${r.date ?? ""} | ${r.slug ?? ""} | ${r.dest ?? ""} | ${r.summary ?? ""} |`
+const rowLine = (r) =>
+  r.line ||
+  `| ${r.date ?? ""} | ${r.slug ?? ""} | ${r.dest ?? ""} | ${r.summary ?? ""} |${r.links ? ` ${r.links} |` : ""}`
 const renderRow = (r) => `- ${clip(oneLine(rowLine(r)), 300)}`
-const rowText = (r) => `${r.slug ?? ""} ${r.dest ?? ""} ${r.summary ?? ""}`
+const rowText = (r) => `${r.slug ?? ""} ${r.dest ?? ""} ${r.summary ?? ""} ${r.links ?? ""}`
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 // Explicit references must match a whole token: code-8at matches code-8at.1, never code-8atx.
 const hasRefToken = (hay, token) => new RegExp(`(^|[^a-z0-9_.-])${escapeRe(token)}([^a-z0-9_-]|$)`, "i").test(hay)
@@ -771,7 +780,7 @@ function siblingSlugs(a) {
 function sameEpicRow(row, a) {
   if (!a) return false
   const af = familySet([a.epic, a.subtask])
-  const rf = familySet([row?.slug, row?.dest, row?.summary])
+  const rf = familySet([row?.slug, row?.dest, row?.summary, row?.links])
   for (const fam of af) if (rf.has(fam)) return true
   const slug = String(row?.slug ?? "")
   const dest = String(row?.dest ?? "")
@@ -947,6 +956,152 @@ export function readIndexRows(proj) {
     if (e.code !== "ENOENT") warn("read index rows", e)
     return []
   }
+}
+
+// Bounded recovery map + session notes (parity with opencode plugin and maki):
+// rotate index.md when it outgrows the byte cap (archive evicted rows FIRST, then
+// tmp+rename rewrite), and cap session-notes.md keeping the newest `## ` sections
+// within NOTES_CAP_BYTES (older sections appended to history). Both fail open:
+// errors return a reason and leave the live file intact.
+export const DEFAULT_INDEX_ROTATE_BYTES = 96_000
+export const DEFAULT_INDEX_KEEP_ROWS = 120
+export const NOTES_CAP_BYTES = 24_000
+export const NOTES_HISTORY_NAME = "session-notes.history.md"
+const NOTES_FOOTER_BYTES = 400
+
+function positiveIntEnv(env, name) {
+  const raw = env?.[name]
+  if (raw === undefined || raw === "") return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : -1
+}
+function indexCaps(env = process.env) {
+  const b = positiveIntEnv(env, "APCC_INDEX_ROTATE_BYTES")
+  const r = positiveIntEnv(env, "APCC_INDEX_KEEP_ROWS")
+  return {
+    rotateBytes: b === -1 ? Infinity : (b ?? DEFAULT_INDEX_ROTATE_BYTES),
+    keepRows: r === -1 ? 0 : (r ?? DEFAULT_INDEX_KEEP_ROWS),
+  }
+}
+
+export function rotateIndexFile(nowMs, projectDir, env = process.env) {
+  const caps = indexCaps(env)
+  if (!Number.isFinite(caps.rotateBytes) || caps.keepRows <= 0) return { ok: false, reason: "disabled" }
+  const indexPath = path.join(projectDir || process.cwd(), ".opencode", "context", "index.md")
+  let content
+  try {
+    content = fs.readFileSync(indexPath, "utf8")
+  } catch (e) {
+    return { ok: false, reason: e && e.code === "ENOENT" ? "missing" : "read-failed" }
+  }
+  if (Buffer.byteLength(content, "utf8") <= caps.rotateBytes) return { ok: false, reason: "under-cap" }
+  const lines = content.split("\n")
+  const sepIdx = lines.findIndex((line) => /^\|\s*-+/.test(line))
+  if (sepIdx === -1) return { ok: false, reason: "no-separator" }
+  const head = lines.slice(0, sepIdx + 1)
+  const rest = lines.slice(sepIdx + 1)
+  const dataRows = rest.filter((line) => line.startsWith("| "))
+  const keepCount = Math.min(caps.keepRows, dataRows.length)
+  const evictCount = dataRows.length - keepCount
+  if (evictCount <= 0) return { ok: false, reason: "no-op" }
+  const evicted = dataRows.slice(0, evictCount)
+  const kept = dataRows.slice(evictCount)
+  const nonRowTrailing = rest.filter((line) => !line.startsWith("| "))
+  const newContent = [...head, ...kept, ...nonRowTrailing].join("\n")
+  const bucket = new Date(nowMs).toISOString().slice(0, 7)
+  const baseDir = projectDir || process.cwd()
+  const archivePath = path.join(baseDir, ".opencode", "context", `index-archive-${bucket}.md`)
+  try {
+    fs.mkdirSync(path.dirname(archivePath), { recursive: true })
+    fs.appendFileSync(archivePath, evicted.join("\n") + "\n")
+  } catch {
+    return { ok: false, reason: "archive-failed" }
+  }
+  const tmpPath = `${indexPath}.tmp.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+  try {
+    fs.writeFileSync(tmpPath, newContent)
+    fs.renameSync(tmpPath, indexPath)
+  } catch {
+    try {
+      fs.unlinkSync(tmpPath)
+    } catch {
+      // best-effort tmp cleanup; the live index is untouched.
+    }
+    return { ok: false, reason: "rewrite-failed" }
+  }
+  return { ok: true, evicted: evictCount, kept: keepCount, archivePath: path.relative(baseDir, archivePath) }
+}
+
+export function capSessionNotes(projectDir) {
+  try {
+    const baseDir = projectDir || process.cwd()
+    const dir = path.join(baseDir, ".opencode", "context")
+    const file = path.join(dir, "session-notes.md")
+    let text
+    try {
+      text = fs.readFileSync(file, "utf8")
+    } catch (e) {
+      return { ok: false, reason: e && e.code === "ENOENT" ? "missing" : "read-failed" }
+    }
+    if (Buffer.byteLength(text, "utf8") <= NOTES_CAP_BYTES) return { ok: false, reason: "under-cap" }
+    const head = []
+    const sections = []
+    let cur = null
+    for (const line of text.split("\n")) {
+      if (/^## /.test(line)) {
+        if (cur) sections.push(cur.join("\n"))
+        cur = [line]
+      } else if (cur) cur.push(line)
+      else head.push(line)
+    }
+    if (cur) sections.push(cur.join("\n"))
+    const budget = NOTES_CAP_BYTES - NOTES_FOOTER_BYTES
+    const keep = []
+    const archive = []
+    let used = head.length ? head.join("\n").length + 2 : 0
+    for (const sec of sections) {
+      const add = sec.length + 2
+      if (used + add <= budget) {
+        keep.push(sec)
+        used += add
+      } else if (keep.length === 0) {
+        keep.push(sec.slice(0, Math.max(200, budget - 100)) + "\n... (truncated; full entry in " + NOTES_HISTORY_NAME + ")")
+        used += keep[0].length + 2
+        archive.push(sec)
+      } else {
+        archive.push(sec)
+      }
+    }
+    if (archive.length) {
+      fs.appendFileSync(path.join(dir, NOTES_HISTORY_NAME), archive.join("\n\n") + "\n")
+    }
+    const archivedText = archive.join("\n\n")
+    const footer = `\n\n---\nOlder session notes archived: .opencode/context/${NOTES_HISTORY_NAME} (${archive.length} entries, ${archivedText.length} bytes). This file is capped at ~${Math.floor(NOTES_CAP_BYTES / 1024)} KB; read the history file only if you need older detail.\n`
+    const newText = (head.length ? head.join("\n").replace(/\s*$/, "") + "\n\n" : "") + keep.join("\n\n") + footer
+    const tmp = `${file}.tmp.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+    fs.writeFileSync(tmp, newText)
+    fs.renameSync(tmp, file)
+    return { ok: true, kept: keep.length, archived: archive.length }
+  } catch (err) {
+    return { ok: false, reason: "error", error: err?.message ?? String(err) }
+  }
+}
+
+export function boundContextFiles(projectDir, now = Date.now(), env = process.env) {
+  const out = {}
+  try {
+    out.rotation = rotateIndexFile(now, projectDir, env)
+  } catch (e) {
+    warn("rotate index", e)
+    out.rotation = { ok: false, reason: "error" }
+  }
+  try {
+    out.notes = capSessionNotes(projectDir)
+  } catch (e) {
+    warn("cap session notes", e)
+    out.notes = { ok: false, reason: "error" }
+  }
+  return out
 }
 
 // Atomic anchor write; the prior version is appended to history; an index row is audit only and
@@ -1627,6 +1782,11 @@ export function handle(event, input, env = process.env, now = Date.now()) {
         st.nudges = 0
         st.nudgeCalls = 0
         st.lastNudgeAt = 0
+        try {
+          boundContextFiles(proj, now, env)
+        } catch (e) {
+          warn("bound context files", e)
+        }
       }
       if (!g.allow) {
         st.gateDenials = (st.gateDenials ?? 0) + 1
@@ -1648,6 +1808,11 @@ export function handle(event, input, env = process.env, now = Date.now()) {
       if (marker.kind !== "none") {
         recordMarker(st, marker, input.transcript_path && fs.existsSync(input.transcript_path) ? lastMainContextTokens(readTail(input.transcript_path)) : st.lastTokens, claimBacked(st))
         if (marker.kind === "persisted" && claimBacked(st)) {
+          try {
+            boundContextFiles(proj, now, env)
+          } catch (e) {
+            warn("bound context files", e)
+          }
           const tokens = input.transcript_path && fs.existsSync(input.transcript_path) ? lastMainContextTokens(readTail(input.transcript_path)) : st.lastTokens
           if (tokens >= threshold)
             result = {
@@ -1669,6 +1834,11 @@ export function handle(event, input, env = process.env, now = Date.now()) {
         maintainAnchor(proj, input.session_id, ownerWords, now)
       } catch (e) {
         warn("write task anchor", e)
+      }
+      try {
+        boundContextFiles(proj, now, env)
+      } catch (e) {
+        warn("bound context files", e)
       }
       // observational only: must never block compaction
     } else if (event === "restore") {

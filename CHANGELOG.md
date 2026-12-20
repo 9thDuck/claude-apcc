@@ -4,6 +4,7 @@ The public repository starts at 0.2.1. Entries below it describe earlier, unpubl
 
 ## Unreleased
 
+- Nudge text now asks for atomic, linked units (one unit per bead or file), condensed wording with evidence pointers, and 5-column index rows with a links field; old 4-column rows remain valid. Session notes are capped at ~24 KB with older sections archived to `session-notes.history.md`, and an index at ~96 KB / over 120 rows is rotated with evicted rows archived to `index-archive-YYYY-MM.md` (both applied at hook boundaries and on read-back).
 - The startup line for projects with no `.beads/` or `.opencode/context/` now says to run `bd init` first, with `mkdir -p .opencode/context` as the fallback for people not using beads.
 - The script installer now refuses to install when `bd` (beads) is not on PATH and changes nothing; `--force` overrides, `--uninstall` and `--help` are unaffected. The plugin install cannot check prerequisites, so the README lists them.
 - Projects without `.beads/` or `.opencode/context/` no longer get the late "set up .opencode/context and persist" nudge. They get the startup line and the verbatim copy of your messages only; apcc never asks the model to create anything.
