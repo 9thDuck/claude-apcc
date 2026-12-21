@@ -9,7 +9,7 @@ Detail behind the [README](../README.md): hooks, configuration, limits and check
 | `UserPromptSubmit`, `PostToolUse` | `nudge` | When the main conversation crosses a threshold *before* the host compacts, inject one "persist now" directive (a single final reminder only if it was ignored). Subagents are skipped. |
 | `PreToolUse` | `gate` | If the nudge was ignored and you are close to the compaction point, block ordinary work tools until the state is saved. Persist writes, read-only `bd` queries and `git status`/`git diff`/`git log`, creating `.opencode/context`, editing `.gitignore`, and anything in `APCC_GATE_ALLOW_TOOLS` always pass. Bounded: it can never deadlock a session. |
 | `Stop` | `stop` | Recognises an end-anchored `PERSISTED: <n> units` line (or the manual `PERSISTED (manual): <n> units` form) in the reply and records it. |
-| `PreCompact` | `precompact` | Records the honest persist status and writes your messages **verbatim** to a file, mode `0600` (exact duplicates are merged; `<system-reminder>` blocks and tool/summary noise are dropped; slash-command turns are kept as `/cmd args`). Never blocks compaction. |
+| `PreCompact` | `precompact` | Records the persist status and writes your messages **verbatim** to a file, mode `0600` (exact duplicates are merged; `<system-reminder>` blocks and tool/summary noise are dropped; slash-command turns are kept as `/cmd args`). Never blocks compaction. |
 | `SessionStart` | `restore` | After compact (always), and after `/clear` only when there is an index tail or a user-words file to restore, injects a recovery contract: what was persisted, the tail of your context index, and a pointer to the verbatim user-words file. The words file is written at compaction, so after `/clear` it holds what you typed up to the last compaction, not everything since: if exactly one of this project's user-words files was active in the last 15 minutes it is offered for context only; otherwise none is named. At `startup` only, also emits the once-per-session notices (a missing `autoCompactWindow`, or `.beads/` without `bd` on PATH) as one `systemMessage`. |
 
 State is kept per session, user-level (`~/.local/state/apcc-cc`), under a lock. The compaction point is learned from your real compactions, since the host compacts *below* the configured window.
@@ -25,7 +25,7 @@ Both installs ship the same file; there is one source in the repo.
 
 ## Why `autoCompactWindow`?
 
-On 1M-token models the default compaction point is far past any sensible persist threshold. The script installer sets `autoCompactWindow: 180000` unless you already have a value; the persist threshold is derived from that window. The plugin cannot set it, so it shows the once-per-session hint above instead and the door stays open for you to choose the value.
+On 1M-token models the default compaction point is far past any sensible persist threshold. The script installer sets `autoCompactWindow: 180000` unless you already have a value; the persist threshold is derived from that window. The plugin cannot set it, so it shows the once-per-session hint above and you can still choose the value.
 
 ## Configuration (environment)
 

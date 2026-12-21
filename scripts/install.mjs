@@ -227,7 +227,7 @@ if (fs.existsSync(skillFile) && !hasSkillMarker(fs.readFileSync(skillFile, "utf8
   })
 }
 
-// A wrapper that fails LOUD if the hook file vanished: a missing file would otherwise make every
+// A wrapper that exits with an error if the hook file vanished: a missing file would otherwise make every
 // hook exit 1 with a stack trace, which looks like a broken Claude Code rather than a missing install.
 const cmd = (handler) =>
   `node -e "const f=process.argv[1];if(!require('fs').existsSync(f)){process.stderr.write('claude-apcc: hook missing at '+f+' - rerun scripts/install.mjs\\n');process.exit(1)}" "${hookFile}" && node "${hookFile}" ${handler}`

@@ -302,7 +302,7 @@ check("subagent calls are ignored", sub.code === 0 && sub.out === "", `out='${su
 r = run(nb, "nudge", { hook_event_name: "UserPromptSubmit" }, { APCC_CC: "0" })
 check("kill switch APCC_CC=0 silences everything", r.code === 0 && r.out === "", `out='${r.out}'`)
 
-// corrupt state must fail loud (stderr) but never block (exit 0 or 1, never 2)
+// corrupt state must print to stderr but never block (exit 0 or 1, never 2)
 const stateDir = path.join(root, "state")
 for (const f of walk(stateDir)) if (f.endsWith(".json")) fs.writeFileSync(f, "{not json")
 setTokens(nb, 120_000)
@@ -310,7 +310,7 @@ r = run(nb, "nudge", { hook_event_name: "UserPromptSubmit" })
 check("corrupt state file: hook survives and never exits 2 (which would block tools)", r.code !== 2, `exit=${r.code} err=${r.err.slice(0, 160)}`)
 
 const bad = spawnSync(process.execPath, [hook, "nudge"], { input: "{{{ not json", env: { PATH: bin, HOME: root }, encoding: "utf8" })
-check("garbage stdin: loud on stderr, exit 1 (non-blocking), not 2", bad.status === 1 && bad.stderr.length > 0, `exit=${bad.status} err=${bad.stderr.slice(0, 120)}`)
+check("garbage stdin: error on stderr, exit 1 (non-blocking), not 2", bad.status === 1 && bad.stderr.length > 0, `exit=${bad.status} err=${bad.stderr.slice(0, 120)}`)
 
 say(`\n${n - fails}/${n} checks passed${fails ? `, ${fails} FAILED` : ""}`)
 if (process.env.VERIFY_LOG) fs.writeFileSync(process.env.VERIFY_LOG, logLines.join("\n") + "\n")

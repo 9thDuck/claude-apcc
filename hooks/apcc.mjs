@@ -2,7 +2,7 @@
 // claude-apcc: persist -> gate -> restore (the host compacts) for Claude Code, built from hooks.
 // https://github.com/9thDuck/claude-apcc
 //
-// What it does (and, honestly, what it cannot):
+// What it does and what it cannot do:
 //   nudge     (UserPromptSubmit, PostToolUse) when the main conversation crosses the
 //             persist threshold, inject ONE "persist now" directive per context epoch
 //             (a second, final reminder only if it was ignored). Subagent calls skipped.
@@ -14,7 +14,7 @@
 //             pwd/ls/cat, or the persist-dir setup.
 //   untracked projects (no .opencode/context/ or .beads/) get a startup hint only, never a nudge or a gate;
 //             their user words are still saved at compaction and pointed to on restore.
-//   precompact(PreCompact) record the honest persist status and copy the user's words to the state dir.
+//   precompact(PreCompact) record the persist status and copy the user's words to the state dir.
 //             NEVER blocks compaction (a hold-and-spawn gate wedged sessions in the field).
 //   restore   (SessionStart) after compact/clear: bump the epoch and inject the recovery
 //             contract (persist status + index tail). The words are captured at compaction only, so
@@ -26,7 +26,7 @@
 // compacts only because autoCompactWindow is set in ~/.claude/settings.json (the default on
 // 1M-window models is ~967K tokens, far past any sensible persist threshold).
 //
-// Fail-open, never fail-silent: a missing file is expected and stays quiet; any other error
+// Fail-open, never fail-silent: a missing file prints nothing; any other error
 // is reported on stderr and exits 1 (exit 2 would block every tool call). Kill switch: APCC_CC=0.
 //
 // Configuration (environment): APCC_CC=0 disables; APCC_PERSIST_THRESHOLD_TOKENS overrides the threshold;
@@ -217,7 +217,7 @@ export function parseMarker(text) {
 }
 
 // `verified`: a write to the notes, the index or a bead was seen in this epoch. A bare "PERSISTED: n units"
-// without one is only a claim: it must not satisfy the gate or read as DONE in recovery. "none" is an honest opt-out.
+// without one is only a claim: it must not satisfy the gate or read as DONE in recovery. "none" is an explicit opt-out.
 export function recordMarker(st, marker, nowTokens, verified = true) {
   if (marker.kind === "persisted" && !verified) {
     st.claimedEpoch = st.epoch
@@ -570,12 +570,12 @@ export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = 
           "- ATOMIC UNIT = ONE file under .opencode/context/units/<slug>.md (slug/date/kind/summary/parent/depends-on/supersedes/see + --- + body <= ~1.2 KB); check index/slug collisions before creating",
         ]),
     "- research -> one unit per finding; long reports in docs/research/<topic>.md or .opencode/context/reports/<slug>.md, linked by pointer",
-    "- CONDENSED, no lost detail: facts + evidence pointers (file:line, commit, command); never drop a decision, constraint, next action or uncertainty — split into linked units",
+    "- CONDENSED, no lost detail: facts + evidence pointers (file:line, commit, command). Never drop a decision, constraint, next action or uncertainty; split into linked units",
     "- in-flight state (where I am, tried/failed, exact next) -> .opencode/context/session-notes.md (newest on top, summary + pointer; capped ~24 KB, older archived to history)",
     "Index row per unit: `| date | slug | destination | summary (<=200 chars) | links |` (links `parent:x,...` or `-`; 4-col ok; gitignore `.opencode/`).",
     `${beads ? "Recovery reads ONE unit at a time (`bd show <id>` / one unit file), never the whole index or a topic doc; follow links/deps only as needed." : "Recovery reads ONE unit at a time (one unit file), never the whole index or a topic doc; follow links only as needed."}`,
-    "If a plan artifact exists for the active work, append its row first: `| date | <bead-slug> | <plan path> | one-line what the plan covers |` — recovery finds the plan through this row.",
-    `- Task anchor (REQUIRED): ${anchorFile} — one ACTIVE anchor; rewrite only on explicit owner switch ("new task", "switch to", "instead of X do Y", "now do X", "forget X"), questions/corrections never. Subtask turn -> subtask/siblings, epic stays the root; new epic -> supersedes:, prior appended to ${anchorFile.replace(/\.md$/, ".history.md")}. Fields: status, created, session, source, supersedes, epic, subtask, siblings, subtasks ([done|current|pending] <name>), questions, supplements, task (verbatim), distilled, constraints, decisions, next. Hierarchy REQUIRED: tree + questions outrank turn detail. Row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
+    "If a plan artifact exists for the active work, append its row first: `| date | <bead-slug> | <plan path> | one-line what the plan covers |`; recovery finds the plan through this row.",
+    `- Task anchor (REQUIRED): ${anchorFile}. One ACTIVE anchor; rewrite only on explicit owner switch ("new task", "switch to", "instead of X do Y", "now do X", "forget X"), questions/corrections never. Subtask turn -> subtask/siblings, epic stays the root; new epic -> supersedes:, prior appended to ${anchorFile.replace(/\.md$/, ".history.md")}. Fields: status, created, session, source, supersedes, epic, subtask, siblings, subtasks ([done|current|pending] <name>), questions, supplements, task (verbatim), distilled, constraints, decisions, next. Hierarchy REQUIRED: tree + questions outrank turn detail. Row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
     AUTHORITY_SENTENCE,
     `- Read-back weighted: apcc-task-anchor=5${beads ? ", bd*=4" : ""}, session-notes.md=3, research|plans|units=2, else 1; explicit anchor reference > same epic/subtask > weight > recency. Never dump the index; older units are one pointer.`,
     "End the reply with marker LAST: `PERSISTED: <n> units (<slugs>)` or `PERSISTED: none`; manual: `PERSISTED (manual): <n> units (<slugs>)` or `PERSISTED (manual): none`; persist+compact: `PERSISTED (manual+compact): ...`. Reply marker is `PERSISTED:`; `PERSIST: date | slug | destination | state` is only for compaction summaries/recovery. Persist never ends a turn.",
@@ -639,7 +639,7 @@ export function recoveryText({ source, st, indexTail, tokensBefore, userWords = 
     "4. Index/summary paths are relative to the writing checkout: read in the checkout the work lives in (primary tree vs worktree) and say which one you read.",
     "5. The user's newest message wins over any recovered plan or note.",
     source === "compact"
-      ? "6. Before resuming the next step, check it still serves the user's goal and instructions (not just the task list); then continue without waiting for confirmation."
+      ? "6. Before resuming the next step, check it still serves the user's goal and instructions, not only the task list; then continue without waiting for confirmation."
       : ""
   )
   const frameText = clip(frame.filter(Boolean).join("\n"), 2_000)
@@ -1636,7 +1636,7 @@ const out = (obj) => process.stdout.write(JSON.stringify(obj))
 // ---- untracked project: no persist destination yet ----
 // A project with neither `.opencode/context/` nor `.beads/` used to get total silence, so a model
 // in a fresh repo lost its state to compaction without ever being asked to save it. One small
-// exception keeps the opt-in honest: one startup line saying how to switch apcc on. Nothing is
+// exception tells the user how to switch it on: one startup line saying how. Nothing is
 // written into the project and the model is never asked to create anything. The user's words are the exception that costs nothing:
 // they are captured at PreCompact and pointed to on restore, in the state dir. APCC_CC_UNTRACKED=0 restores total silence.
 export const UNTRACKED_HINT =
@@ -1970,7 +1970,7 @@ const isMain = (() => {
 
 if (isMain) {
   main().catch((e) => {
-    // non-blocking but loud (exit 2 would block every tool call)
+    // report on stderr, non-blocking (exit 2 would block every tool call)
     process.stderr.write("apcc: " + (e?.stack || e) + "\n")
     process.exit(1)
   })

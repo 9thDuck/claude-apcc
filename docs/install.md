@@ -53,7 +53,7 @@ The installer sets `autoCompactWindow` unless you already have one, so the windo
 
 ## Both at once would double-fire
 
-Claude Code does not dedupe a plugin's copy of a handler against a script install's copy, so every event would fire twice. If a script install is present — user-level (`~/.claude`) or `--project` (`./.claude`) — the plugin **stands down** and says so once at startup, telling you how to remove the script install. The installer refuses to run when an `apcc@…` plugin is installed at either level, unless you pass `--force`. Use one install mode per machine.
+Claude Code does not dedupe a plugin's copy of a handler against a script install's copy, so every event would fire twice. If a script install is present at user level (`~/.claude`) or project level (`./.claude`), the plugin **skips itself** and says so once at startup, telling you how to remove the script install. The installer refuses to run when an `apcc@…` plugin is installed at either level, unless you pass `--force`. Use one install mode per machine.
 
 ## Prepare a project
 
@@ -79,4 +79,4 @@ node scripts/install.mjs --uninstall            # user level
 node scripts/install.mjs --uninstall --project  # project level
 ```
 
-Both leave your persisted state in `~/.local/state/apcc-cc`; delete that directory when you want it gone. The script uninstall removes the skill copy only when its ownership marker is present, and it leaves `autoCompactWindow` in your settings (the installer may have set it) — remove it by hand if you want the default back. If `settings.json` cannot be parsed, `--uninstall` also refuses (after saving a backup), so fix or move that file first.
+Both leave your persisted state in `~/.local/state/apcc-cc`; delete that directory when you want it gone. The script uninstall removes the skill copy only when its ownership marker is present, and it leaves `autoCompactWindow` in your settings, since the installer may have set it. Remove it by hand if you want the default back. If `settings.json` cannot be parsed, `--uninstall` also refuses (after saving a backup), so fix or move that file first.

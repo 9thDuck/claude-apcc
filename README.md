@@ -1,6 +1,6 @@
 # claude-apcc
 
-**Persist → gate → restore.** A set of [Claude Code hooks](https://docs.claude.com/en/docs/claude-code/hooks) that stop long sessions from silently losing work, decisions and your own instructions when the context window compacts.
+**Persist, gate, restore.** A set of [Claude Code hooks](https://docs.claude.com/en/docs/claude-code/hooks) that stop long sessions from silently losing work, decisions and your own instructions when the context window compacts.
 
 One file (`hooks/apcc.mjs`). Ships as a Claude Code **plugin** and as a **script installer** for managed or older installs.
 
@@ -8,9 +8,9 @@ Use at your own risk and judgement; the author is not liable for any loss or dam
 
 ## Why it exists
 
-apcc ties persistence to a lower context level. The host's own compaction fires late, near the window limit, when the summary has the least room to keep the exact next step, decisions and gotchas, and asking the model to "please save first" at that point has nothing checking the answer. So apcc picks an earlier point (the script installer sets `autoCompactWindow` to 180000 if you have none) and makes saving happen before it: a nudge as context nears the line, a gate that holds back other work until the save is done, and a restore afterwards.
+apcc ties persistence to a lower context level. The host compacts late, near the window limit, when the summary has the least room for the exact next step, decisions and gotchas. Asking the model to save first at that point leaves nothing checking the answer. apcc picks an earlier point (the script installer sets `autoCompactWindow` to 180000 if you have none) and makes saving happen before it: a nudge as context nears the line, a gate that holds back other work until the save is done, and a restore afterwards.
 
-It is aimed at long-running sessions. A short session never reaches the threshold, so apcc does nothing in it.
+apcc is for long-running sessions. A short session never reaches the threshold, so apcc does nothing in it.
 
 **Cost: estimates only.** In the author's own use it seemed to bring spend down. A rough model using Opus 5.5 list prices (a 500k-token task, compaction at 130k, extra beads calls included) suggests the result depends on the session. With the prompt cache always warm and no pauses, it came out more expensive. Once the session paused for over five minutes now and then, so the cache expired and the whole context was billed again, it came out cheaper, and more so for longer runs. Those inputs are assumptions, not measurements, and the model ignores subscription limits. Treat the numbers as a reason to try it, not a promise. Published research also finds that models handle very long contexts less reliably ([RULER](https://arxiv.org/abs/2404.06654), [Chroma](https://www.trychroma.com/research/context-rot)), though nobody has measured whether compacting earlier is better than compacting late.
 
@@ -38,13 +38,13 @@ node ~/claude-apcc/scripts/install.mjs            # all projects (~/.claude)
 node ~/claude-apcc/scripts/install.mjs --project  # run inside a project: only that project
 ```
 
-Then set `autoCompactWindow` (for example `180000`) in your Claude Code settings so apcc knows when compaction is near; the script installer sets it for you. In a project without `.beads/`, apcc stays mostly idle: one startup line, and it saves only your own messages.
+Then set `autoCompactWindow` (for example `180000`) in your Claude Code settings so apcc knows when compaction is near; the script installer sets it for you. In a project with neither `.beads/` nor `.opencode/context/`, apcc prints one startup line and saves only your own messages.
 
 Details, updating, uninstalling, flags and the plugin-versus-script rules: [docs/install.md](docs/install.md).
 
 ## The problem
 
-Claude Code compacts a long conversation into a summary. Summaries paraphrase: constraints you stated ("never touch billing", "budget is $20"), half-finished plans and in-flight state quietly vanish. By the time you notice, the detail is gone.
+Claude Code compacts a long conversation into a summary. Summaries paraphrase. Constraints you stated ("never touch billing", "budget is $20"), half-finished plans and in-flight state can be dropped. By the time you notice, the detail is gone.
 
 ## What it does
 
@@ -52,7 +52,7 @@ Hooks cannot trigger compaction, so apcc works around the host's own: it makes t
 
 - **Persist (nudge):** when the context nears the compaction point, it asks the model once to write its decisions and in-flight state to `.opencode/context/` (or beads), following the bundled [persisting-context skill](skills/persisting-context/SKILL.md).
 - **Gate:** if that nudge was ignored and compaction is close, it blocks ordinary work tools until the state is saved. It is bounded and cannot deadlock a session.
-- **Record:** at compaction it notes honestly whether anything was persisted, and copies your own messages verbatim to a private file.
+- **Record:** at compaction it records whether anything was persisted, and copies your own messages verbatim to a private file.
 - **Restore:** after compaction it injects a recovery contract: what was saved, the tail of your context index, and a pointer to your verbatim messages.
 
 | Hook | Handler | Behaviour |
@@ -60,7 +60,7 @@ Hooks cannot trigger compaction, so apcc works around the host's own: it makes t
 | `UserPromptSubmit`, `PostToolUse` | `nudge` | Past a threshold *before* the host compacts, inject one "persist now" directive. Subagents are skipped. |
 | `PreToolUse` | `gate` | If the nudge was ignored near the compaction point, block ordinary work tools until state is saved. |
 | `Stop` | `stop` | Records a `PERSISTED: <n> units` reply marker; the 4-field `PERSIST:` line belongs only to compaction summaries. |
-| `PreCompact` | `precompact` | Records the honest persist status and your messages verbatim (`0600`). Never blocks compaction. |
+| `PreCompact` | `precompact` | Records the persist status and your messages verbatim (`0600`). Never blocks compaction. |
 | `SessionStart` | `restore` | After compact (and after `/clear` when there is something to restore), injects the recovery contract. |
 
 Per-hook detail is in [docs/reference.md](docs/reference.md). To see one session play out step by step with no model involved, run `node examples/walkthrough.mjs` ([source](examples/walkthrough.mjs)).

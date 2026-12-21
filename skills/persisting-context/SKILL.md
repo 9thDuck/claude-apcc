@@ -7,16 +7,16 @@ description: Save decisions, progress and in-flight state so a context compactio
 
 Compaction replaces the conversation with a summary that paraphrases and drops instructions.
 Persist what a summary cannot be trusted to keep: decisions and their reasons, progress,
-blockers, and the exact next action. Small linked units beat one long dump.
+blockers, and the exact next action. Small linked units are better than one long entry.
 
 ## Where state goes
 
 The apcc hooks read these files and inject the tail of the index after a compaction or /clear:
 
-1. `.opencode/context/index.md` — one line per unit, newest last:
+1. `.opencode/context/index.md`: one line per unit, newest last:
    `| date | slug | destination | one-line summary |`
-2. `.opencode/context/session-notes.md` — in-flight state, newest on top.
-3. `docs/research/<topic>.md` — reusable findings, one `##` section each.
+2. `.opencode/context/session-notes.md`: in-flight state, newest on top.
+3. `docs/research/<topic>.md`: reusable findings, one `##` section each.
 
 `.opencode/` is a cross-tool convention: the apcc hook reads and writes it, and other
 apcc-compatible tools read the same index, so keep the format stable. Add it to the project's
@@ -34,7 +34,7 @@ unless the project deliberately commits them.
 One fact each: what changed, why, the current state, and the exact next action. A unit is not a
 transcript of tool output, a list of resolved dead ends, or anything the repo can tell you in
 seconds. Keep persistence concise without losing detail: atomic, linked units with an explicit
-parent/child hierarchy (task anchor, plan, bead or unit) — split into linked units rather than
+parent/child hierarchy (task anchor, plan, bead or unit). Split into linked units rather than
 dropping detail. Link a unit to the one it follows when the order matters.
 
 In-flight state also records where you are, what you tried that failed, and any still-open
