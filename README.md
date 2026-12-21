@@ -59,7 +59,7 @@ Hooks cannot trigger compaction, so apcc works around the host's own: it makes t
 |---|---|---|
 | `UserPromptSubmit`, `PostToolUse` | `nudge` | Past a threshold *before* the host compacts, inject one "persist now" directive. Subagents are skipped. |
 | `PreToolUse` | `gate` | If the nudge was ignored near the compaction point, block ordinary work tools until state is saved. |
-| `Stop` | `stop` | Records a `PERSISTED: <n> units` line in the reply. |
+| `Stop` | `stop` | Records a `PERSISTED: <n> units` reply marker; the 4-field `PERSIST:` line belongs only to compaction summaries. |
 | `PreCompact` | `precompact` | Records the honest persist status and your messages verbatim (`0600`). Never blocks compaction. |
 | `SessionStart` | `restore` | After compact (and after `/clear` when there is something to restore), injects the recovery contract. |
 

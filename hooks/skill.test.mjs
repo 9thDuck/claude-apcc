@@ -68,11 +68,16 @@ test("skill: the manual marker instruction matches the parser grammar exactly", 
   assert.doesNotMatch(body, /PERSISTED \(manual\): \.\.\./)
 })
 
-test("skill: beads keeps only `bd note` and `bd create`, and carries the context route", () => {
+test("skill: beads keeps the dedupe workflow and context route", () => {
   const { body } = frontmatter(read())
   assert.match(body, /\bbd note\b/)
   assert.match(body, /\bbd create\b/)
-  for (const banned of [/--ephemeral/, /discovered-from/, /-t decision/, /\bbd dep\b/, /\bbd prime\b/, /\bbd show\b/])
+  assert.match(body, /bd search <keywords>/)
+  assert.match(body, /bd list --status open/)
+  assert.match(body, /bd children <epic>/)
+  assert.match(body, /bd show <parent>/)
+  assert.match(body, /bd dep add/)
+  for (const banned of [/--ephemeral/, /discovered-from/, /-t decision/, /\bbd prime\b/])
     assert.doesNotMatch(body, banned)
   assert.match(body, /\.opencode\/context\/index\.md/)
   assert.match(body, /\.opencode\/context\/session-notes\.md/)

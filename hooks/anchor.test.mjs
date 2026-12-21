@@ -47,11 +47,16 @@ const anchor = (over = {}) => ({
   ...over,
 })
 
-test("nudgeText carries the anchor rules, weight map and anchor path, and never dumps the index", () => {
+test("nudgeText carries the anchor rules, hierarchy, dedupe, weight map and anchor path, and never dumps the index", () => {
   const n = nudgeText({ tokens: 120_000, threshold: 100_000, which: 1, anchorFile: ".opencode/context/task-anchor-abc12345.md" })
   assert.match(n, /Task anchor \(REQUIRED\)/)
-  assert.match(n, /explicitly switches/)
+  assert.match(n, /explicitly switches|explicit owner switch/)
   assert.match(n, /epic stays the root/)
+  assert.match(n, /subtasks \(\[done\|current\|pending\] <name>\)/)
+  assert.match(n, /questions/)
+  assert.match(n, /supplements/)
+  assert.match(n, /Hierarchy REQUIRED/)
+  assert.match(n, /dedupe via `bd search <keywords>`/)
   assert.match(n, /apcc-task-anchor=5/)
   assert.match(n, /explicit anchor reference > same epic\/subtask > weight > recency/)
   assert.match(n, /Never dump the index/)
@@ -60,12 +65,15 @@ test("nudgeText carries the anchor rules, weight map and anchor path, and never 
   assert.doesNotMatch(n, /\| 2026-.*\| [a-z0-9-]+ \| .* \|/) // no index rows pasted in
 })
 
-test("anchor: parse/render round-trips the task map, unicode and quoted owner words", () => {
+test("anchor: parse/render round-trips the task map, hierarchy, unicode and quoted owner words", () => {
   const a = anchor({
     epic: 'Port the "priority" read-back — ünïcode',
     subtask: "Sub task: tests",
     task: 'Keep A: "persist it" — exactly',
     next: 'Run "node scripts/test.mjs"',
+    subtasks: "[done] parse; [current] render; [pending] ship",
+    questions: "which port first?; keep caps?",
+    supplements: "code-8at, docs/research/readback.md",
   })
   const p = parseAnchor(renderAnchor(a))
   for (const key of Object.keys(a)) assert.equal(p[key], a[key], key)
@@ -261,15 +269,25 @@ test("filterUserWords: drops both nudge forms, keeps the last 20 substantive, em
   assert.equal(empty.text, "")
 })
 
-test("applyOwnerTurn: a subtask switch keeps the epic; a question changes nothing; a new epic supersedes", () => {
-  const a = anchor()
+test("applyOwnerTurn: a subtask switch keeps the epic and hierarchy; a question changes nothing; a new epic supersedes and resets hierarchy", () => {
+  const a = anchor({
+    subtasks: "[done] parse; [current] render; [pending] ship",
+    questions: "which port first?",
+    supplements: "code-8at",
+  })
   const sub = applyOwnerTurn(a, "now work on the tests of A", 1_000)
   assert.equal(sub.epic, a.epic)
   assert.equal(sub.subtask, "now work on the tests of A")
+  assert.equal(sub.subtasks, a.subtasks)
+  assert.equal(sub.questions, a.questions)
+  assert.equal(sub.supplements, a.supplements)
   assert.equal(applyOwnerTurn(a, "what about Z?", 1_000), a)
   const neo = applyOwnerTurn(a, "new task: port the design", 1_000)
   assert.equal(neo.epic, "new task: port the design")
   assert.notEqual(neo.supersedes, "none")
+  assert.equal(neo.subtasks, "")
+  assert.equal(neo.questions, "")
+  assert.equal(neo.supplements, "")
 })
 
 // review C1: a negation/prohibition is never a task switch; the epic, created and supersedes stay.

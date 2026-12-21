@@ -51,12 +51,18 @@ test("context meter tolerates a torn first line and empty input", () => {
 test("marker is end-anchored and ignores quoted grammar", () => {
   assert.deepEqual(parseMarker("done\n\nPERSISTED: 3 units (a, b, c)"), { kind: "persisted", manual: false, units: 3 })
   assert.deepEqual(parseMarker("ok\nPERSISTED (manual): 1 unit (x)\n"), { kind: "persisted", manual: true, units: 1 })
+  assert.deepEqual(parseMarker("ok\nPERSISTED (manual+compact): 1 unit (x)"), { kind: "persisted", manual: true, manualCompact: true, units: 1 })
   assert.equal(parseMarker("PERSISTED: none").kind, "acknowledged")
+  assert.equal(parseMarker("PERSISTED: nothing").kind, "acknowledged")
+  assert.equal(parseMarker("PERSISTED: zero").kind, "acknowledged")
+  assert.equal(parseMarker("PERSISTED: 0").kind, "acknowledged")
   assert.equal(parseMarker("PERSISTED: 2 units (a)\nand then more text").kind, "none") // not the last line
   assert.equal(parseMarker("see:\n```\nPERSISTED: 2 units (a)").kind, "none") // inside an unbalanced fence
   assert.equal(parseMarker("```\nPERSISTED: 2 units (a)\n```").kind, "none") // last line is the fence
   assert.equal(parseMarker("I will write PERSISTED: 2 units later").kind, "none")
   assert.equal(parseMarker("PERSISTED: 0 units").kind, "acknowledged")
+  assert.equal(parseMarker("PERSISTED: two units").kind, "none") // malformed is not an explicit none
+  assert.equal(parseMarker("done\nPERSIST: 2026-12-21 | slug | bd:x | state").kind, "none") // summary grammar is not a reply marker
   assert.equal(parseMarker(undefined).kind, "none")
 })
 
@@ -92,12 +98,20 @@ test("the manual marker instruction is the exact grammar parseMarker accepts", (
   assert.doesNotMatch(n, /PERSISTED \(manual\): \.\.\./)
   assert.deepEqual(parseMarker("done\nPERSISTED (manual): 2 units (a, b)"), { kind: "persisted", manual: true, units: 2 })
   assert.equal(parseMarker("done\nPERSISTED (manual): none").kind, "acknowledged")
+  assert.deepEqual(parseMarker("done\nPERSISTED (manual+compact): 2 units (a, b)"), { kind: "persisted", manual: true, manualCompact: true, units: 2 })
 })
 
 test("texts stay under the 10k additionalContext cap and carry the contract", () => {
   const n = nudgeText({ tokens: 140_000, threshold: 135_000, which: 1 })
   assert.match(n, /PERSISTED: <n> units/)
   assert.match(n, /bd note/)
+  assert.match(n, /dedupe via `bd search <keywords>`/)
+  assert.match(n, /bd children <epic>/)
+  assert.match(n, /PERSIST: date \| slug \| destination \| state.*only for compaction summaries\/recovery/)
+  assert.match(n, /subtasks \(\[done\|current\|pending\] <name>\)/)
+  assert.match(n, /questions/)
+  assert.match(n, /supplements/)
+  assert.match(n, /manual\+compact/)
   assert.ok(n.length < 3000)
   const huge = "x".repeat(50_000)
   const r = recoveryText({ source: "compact", st: freshSession(0), indexTail: huge, tokensBefore: 150_000 })
@@ -146,6 +160,36 @@ test("e2e: below threshold is silent; crossing nudges once; persisted marker sil
   assert.equal(handle("nudge", r.input(), r.env, 9_999_999), null) // persisted just now
   r.setTokens(300_000)
   assert.match(handle("nudge", r.input(), r.env, 9_999_999).hookSpecificOutput.additionalContext, /Persist now/) // that persist is stale
+})
+
+test("e2e: a pre-nudge persist write backs a later PERSISTED claim in the same epoch", () => {
+  const r = rig({ tokens: 50_000 })
+  writeNotes(r, 100) // written before crossing the nudge threshold/floor
+  r.setTokens(120_000)
+  assert.ok(handle("nudge", r.input(), r.env, 200))
+  const stop = handle("stop", r.input({ last_assistant_message: "saved.\nPERSISTED: 2 units (a, b)" }), r.env, 300)
+  assert.match(stop.systemMessage, /2 unit\(s\) persisted/)
+  const st = JSON.parse(fs.readFileSync(stateFile(r.proj, r.env), "utf8")).sessions.s1
+  assert.equal(st.persistedEpoch, st.epoch)
+  assert.equal(st.units, 2)
+})
+
+test("persistStatus: disk writes outrank malformed/none claims and explicit none only", () => {
+  assert.match(persistStatus({ ...freshSession(0), persistedEpoch: 0, wroteEpoch: 0, units: 0 }, 0), /^DONE \(disk writes observed/)
+  assert.match(persistStatus({ ...freshSession(0), wroteEpoch: 0 }, 0), /^DONE \(disk writes observed/)
+  assert.equal(persistStatus({ ...freshSession(0), persistedEpoch: 0, units: 0 }, 0), "NOT NEEDED (the model declined to persist: it replied PERSISTED: none)")
+})
+
+test("recovery: explicit none still reports pending anchor work", () => {
+  const ctx = recoveryText({
+    source: "compact",
+    st: { ...freshSession(0), persistedEpoch: 0, units: 0 },
+    indexTail: "",
+    tokensBefore: 120_000,
+    anchor: { status: "active", epic: "Ship it", subtasks: "[done] one; [current] two; [pending] three", questions: "q1", supplements: "bd:code-1", next: "finish two" },
+  })
+  assert.match(ctx, /anchor still records pending work/)
+  assert.match(ctx, /\[pending\] three/)
 })
 
 test("e2e: ignored nudge gets exactly one final reminder", () => {

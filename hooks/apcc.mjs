@@ -200,12 +200,20 @@ export function parseMarker(text) {
   if (typeof text !== "string") return { kind: "none" }
   if ((text.match(/^\s*```/gm) ?? []).length % 2 === 1) return { kind: "none" }
   const last = text.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? ""
-  const m = last.match(/^PERSISTED(?: \((manual)\))?:\s*(none|(\d+)\s+units?\b.*)$/i)
+  // A reply marker is PERSISTED only. A 4-field `PERSIST: date | slug | destination | state`
+  // line belongs to compaction summaries/recovery and is ignored here, never a none claim.
+  const m = last.match(/^PERSISTED(?:\s*\((manual|manual\+compact)\))?:\s*(.+)$/i)
   if (!m) return { kind: "none" }
-  const manual = Boolean(m[1])
-  if (m[2].toLowerCase() === "none") return { kind: "acknowledged", manual, units: 0 }
-  const units = parseInt(m[3] ?? "0", 10)
-  return units > 0 ? { kind: "persisted", manual, units } : { kind: "acknowledged", manual, units: 0 }
+  const tag = m[1]
+  const manual = Boolean(tag)
+  const tagExtra = tag === "manual+compact" ? { manualCompact: true } : {}
+  const tail = m[2].trim()
+  // Only explicit none forms opt out: none|nothing|zero|0 (optionally `0 units`).
+  if (/^(?:none\b|nothing\b|zero\b)/i.test(tail) || /^0+\s*(?:units?\b|$)/i.test(tail)) return { kind: "acknowledged", manual, ...tagExtra, units: 0 }
+  const um = tail.match(/^(\d+)\s+units?\b/i)
+  if (!um) return { kind: "none" } // malformed PERSISTED line: ignored, not a none claim
+  const units = parseInt(um[1], 10)
+  return units > 0 ? { kind: "persisted", manual, ...tagExtra, units } : { kind: "acknowledged", manual, ...tagExtra, units: 0 }
 }
 
 // `verified`: a write to the notes, the index or a bead was seen in this epoch. A bare "PERSISTED: n units"
@@ -217,10 +225,12 @@ export function recordMarker(st, marker, nowTokens, verified = true) {
     return
   }
   st.claimedEpoch = -1 // a verified marker supersedes an earlier unbacked claim
-  const priorUnits = st.persistedEpoch === st.epoch ? st.units : 0 // a later "none" must not erase an earlier real persist
+  const priorUnits = st.persistedEpoch === st.epoch ? st.units ?? 0 : 0 // a later "none" must not erase an earlier real persist
+  // Observed disk writes in this epoch are real state: an explicit none cannot erase them.
+  const diskUnits = st.wroteEpoch === st.epoch ? 1 : 0
   st.persistedEpoch = st.epoch
   st.persistedTokens = nowTokens
-  st.units = Math.max(marker.units, priorUnits)
+  st.units = Math.max(marker.units ?? 0, priorUnits, diskUnits)
   st.persists = (st.persists ?? 0) + 1
   st.nudges = 0
   st.nudgeCalls = 0
@@ -244,15 +254,26 @@ export function isCovered(st, tokens = 0) {
 }
 
 export function persistStatus(st, tokens = 0) {
-  if (isCovered(st, tokens)) return st.units > 0 ? "DONE" : "NOT NEEDED (the model declined to persist: it replied PERSISTED: none)"
+  const diskWrite = st.wroteEpoch === st.epoch
+  if (isCovered(st, tokens)) {
+    if (st.units > 0) return "DONE"
+    if (diskWrite) return "DONE (disk writes observed this epoch; the model replied PERSISTED: none)"
+    return "NOT NEEDED (the model declined to persist: it replied PERSISTED: none)"
+  }
   if (st.persistedEpoch === st.epoch) return `NOT DONE (last persist was at ~${Math.round(st.persistedTokens / 1000)}k tokens, ~${Math.round((tokens - st.persistedTokens) / 1000)}k tokens of work since is unsaved)`
+  // An observed disk write in this epoch is real state even without a completion marker.
+  if (diskWrite) return "DONE (disk writes observed this epoch; no persist completion marker was seen)"
   if (st.claimedEpoch === st.epoch && st.claimedUnits > 0) return `NOT DONE (the model claimed ${st.claimedUnits} persisted unit(s) but no write to the index, notes or a bead was seen: the claim is not verified)`
   return "NOT DONE"
 }
 
-// A persist write in this epoch, made at or after the latest nudge's floor (see the nudge handler).
-// A write whose token reading is unknown (no transcript) cannot be judged stale, so it counts.
-const claimBacked = (st) => st.wroteEpoch === st.epoch && (st.wroteTokens ? st.wroteTokens >= (st.verifyFloor ?? 0) : true)
+// A persist write this epoch (since the last compaction) backs a claim. `fresh` optionally
+// applies the last nudge's floor when a caller wants only post-nudge writes.
+const claimBacked = (st, { fresh = false } = {}) => {
+  if (st.wroteEpoch !== st.epoch) return false
+  if (!fresh) return true
+  return st.wroteTokens ? st.wroteTokens >= (st.verifyFloor ?? 0) : true
+}
 // Pure decision: should this call inject a nudge, and which one?
 export function decideNudge({ tokens, threshold, st, now, compactAt = 0 }) {
   if (threshold <= 0 || tokens < threshold) return null
@@ -518,6 +539,14 @@ export function decideGate({ tool, toolInput, st, tokens, threshold, compactAt =
 
 const k = (n) => `${Math.round(n / 1000)}k`
 
+function anchorPendingWork(anchor) {
+  if (!anchor) return ""
+  const items = String(anchor.subtasks ?? "").split(";").map((x) => x.trim()).filter(Boolean)
+  const pending = items.filter((item) => !/^\[done\]/i.test(item))
+  if (pending.length) return pending.join("; ")
+  return oneLine(anchor.next ?? "")
+}
+
 export const AUTHORITY_SENTENCE =
   "The task anchor is the task truth; `.opencode/context/index.md` is the recovery map. The anchor leads it."
 
@@ -526,36 +555,40 @@ export function nudgeText({ tokens, threshold, which, beads = true, beadsNoBd = 
     which === 3
       ? `[apcc] Context is ~${k(tokens)} tokens, right at the auto-compact window. Host compaction is imminent. Persist ONLY what changed since your last persist (new decisions, progress, exact next action), as small units.`
       : which === 1
-      ? `[apcc] Context is ~${k(tokens)} tokens (persist threshold ${k(threshold)}). Persist now, at the next safe boundary: finish the atomic step you are on, never abandon in-flight edits.`
+      ? `[apcc] Context is ~${k(tokens)} tokens (threshold ${k(threshold)}). Persist now at the next safe boundary: finish the atomic step, never abandon in-flight edits.`
       : `[apcc] Final reminder: context is ~${k(tokens)} tokens and nothing has been persisted this context. Persist at the next safe boundary.`
   return [
     head,
     ...(beadsNoBd ? [BEADS_NO_BD_LINE] : []),
-    "Save what compaction would lose, as small linked units (one fact each; what + why + state + next):",
+    "Persist what compaction would lose as small linked units (one fact each):",
     ...(beads
       ? [
-          '- ATOMIC UNIT = ONE bead: `bd create "<title>" -t decision|spike|task --stdin --json` (body <= ~1.2 KB); link `bd dep add`/`bd dep relate`; read one with `bd show <id>`; one unit per bead',
-          "- progress/blocker/next on the bead -> short `bd note <id> --stdin` (summary + pointer; REQUIRED when a bead is in play)",
+          '- Bead unit: before `bd create "<title>" -t decision|spike|task --stdin --json` (<=~1.2 KB), dedupe via `bd search <keywords>`, `bd list --status open`, `bd children <epic>`/`bd show <parent>`; if covered, `bd note <id> --stdin` + link instead; link `bd dep add`/`bd dep relate`',
+          "- progress/blocker/next -> short `bd note <id> --stdin` (summary + pointer; REQUIRED when a bead is in play)",
         ]
       : [
-          "- ATOMIC UNIT = ONE file per unit under .opencode/context/units/<slug>.md (slug/date/kind/summary/parent/depends-on/supersedes/see + --- + body <= ~1.2 KB)",
+          "- ATOMIC UNIT = ONE file under .opencode/context/units/<slug>.md (slug/date/kind/summary/parent/depends-on/supersedes/see + --- + body <= ~1.2 KB); check index/slug collisions before creating",
         ]),
-    "- research/reusable knowledge -> one unit per finding (bead); long reports in docs/research/<topic>.md or .opencode/context/reports/<slug>.md, linked, never inlined",
-    "- CONDENSED, no lost detail: facts + evidence pointers (file:line, commit, command); never drop a decision, constraint, next action or uncertainty — split into linked units or link a report",
-    "- in-flight state (where I am, tried/failed, exact next) -> .opencode/context/session-notes.md (newest on top, summary + pointer; capped ~24 KB, older in session-notes.history.md)",
-    "Append one index line per unit to .opencode/context/index.md: `| date | slug | destination | summary (<=200 chars) | links |`; links e.g. `parent:x,depends-on:y,see:z` or `-`; 4-col rows still valid (gitignore `.opencode/`: `echo '.opencode/' >> .gitignore`).",
+    "- research -> one unit per finding; long reports in docs/research/<topic>.md or .opencode/context/reports/<slug>.md, linked by pointer",
+    "- CONDENSED, no lost detail: facts + evidence pointers (file:line, commit, command); never drop a decision, constraint, next action or uncertainty — split into linked units",
+    "- in-flight state (where I am, tried/failed, exact next) -> .opencode/context/session-notes.md (newest on top, summary + pointer; capped ~24 KB, older archived to history)",
+    "Index row per unit: `| date | slug | destination | summary (<=200 chars) | links |` (links `parent:x,...` or `-`; 4-col ok; gitignore `.opencode/`).",
     `${beads ? "Recovery reads ONE unit at a time (`bd show <id>` / one unit file), never the whole index or a topic doc; follow links/deps only as needed." : "Recovery reads ONE unit at a time (one unit file), never the whole index or a topic doc; follow links only as needed."}`,
     "If a plan artifact exists for the active work, append its row first: `| date | <bead-slug> | <plan path> | one-line what the plan covers |` — recovery finds the plan through this row.",
-    `- Task anchor (REQUIRED): ${anchorFile} — one ACTIVE anchor. Rewrite only when the owner's own message explicitly switches ("new task", "switch to", "instead of X do Y", "now do X", "forget X"); questions/corrections never. Subtask turn -> subtask/siblings, epic stays the root. New epic -> supersedes:, prior appended to ${anchorFile.replace(/\.md$/, ".history.md")}. Fields: status, created, session, source, supersedes, epic, subtask, siblings, task (verbatim), distilled, constraints, decisions, next; no owner words -> task: no-owner-words. Row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
+    `- Task anchor (REQUIRED): ${anchorFile} — one ACTIVE anchor; rewrite only on explicit owner switch ("new task", "switch to", "instead of X do Y", "now do X", "forget X"), questions/corrections never. Subtask turn -> subtask/siblings, epic stays the root; new epic -> supersedes:, prior appended to ${anchorFile.replace(/\.md$/, ".history.md")}. Fields: status, created, session, source, supersedes, epic, subtask, siblings, subtasks ([done|current|pending] <name>), questions, supplements, task (verbatim), distilled, constraints, decisions, next. Hierarchy REQUIRED: tree + questions outrank turn detail. Row: | date | apcc-task-anchor | ${anchorFile} | one-line epic |.`,
     AUTHORITY_SENTENCE,
     `- Read-back weighted: apcc-task-anchor=5${beads ? ", bd*=4" : ""}, session-notes.md=3, research|plans|units=2, else 1; explicit anchor reference > same epic/subtask > weight > recency. Never dump the index; older units are one pointer.`,
-    "Then end that reply with the marker as its LAST line: `PERSISTED: <n> units (<slugs>)` or `PERSISTED: none`; if asked to persist use the manual form exactly: `PERSISTED (manual): <n> units (<slugs>)` or `PERSISTED (manual): none`. A persist never ends a turn.",
+    "End the reply with marker LAST: `PERSISTED: <n> units (<slugs>)` or `PERSISTED: none`; manual: `PERSISTED (manual): <n> units (<slugs>)` or `PERSISTED (manual): none`; persist+compact: `PERSISTED (manual+compact): ...`. Reply marker is `PERSISTED:`; `PERSIST: date | slug | destination | state` is only for compaction summaries/recovery. Persist never ends a turn.",
     `Skill: ${skill}`,
   ].join("\n")
 }
 
 export function recoveryText({ source, st, indexTail, tokensBefore, userWords = null, beads = true, beadsNoBd = false, skill = "persisting-context", untracked = false, anchor = null, rows = [], indexPath = ".opencode/context/index.md", anchorNote = "" }) {
-  const status = untracked ? "NOT DONE (this project has no .opencode/context/ or .beads/, so nothing could be persisted)" : persistStatus(st, tokensBefore)
+  const baseStatus = untracked ? "NOT DONE (this project has no .opencode/context/ or .beads/, so nothing could be persisted)" : persistStatus(st, tokensBefore)
+  const pending = anchorPendingWork(anchor)
+  const status = pending && /^NOT NEEDED/.test(baseStatus)
+    ? `${baseStatus}; anchor still records pending work: ${clip(pending, 180)}`
+    : baseStatus
   // Composition order: anchor block (tiers 0+1) -> weighted rows (tier2) -> frame -> user words.
   const rb = buildReadback({ anchor, rows, indexPath, anchorNote })
   const anchorBlock = untracked && !anchor ? "" : rb.anchorBlock
@@ -627,7 +660,7 @@ export function tailLines(text, n, maxChars = 3_000) {
 // append-only and is never rendered. Weights are derived from a row, so the index schema
 // (exactly four fields) does not change.
 export const ANCHOR_SLUG = "apcc-task-anchor"
-const ANCHOR_FIELDS = ["status", "created", "session", "source", "supersedes", "epic", "subtask", "siblings", "task", "distilled", "constraints", "decisions", "next", "applied"]
+const ANCHOR_FIELDS = ["status", "created", "session", "source", "supersedes", "epic", "subtask", "siblings", "task", "distilled", "constraints", "decisions", "subtasks", "questions", "supplements", "next", "applied"]
 const ANCHOR_QUOTED = new Set(["epic", "subtask", "task"])
 const NUDGE_USER_RE = /^(?:Nudge \d+\.\s*)?Reply with only:\s*ok\.?$/i
 const clip = (s, n) => {
@@ -838,6 +871,9 @@ function anchorTier0(a) {
     `APCC task anchor (${a.status || "active"}${a.created ? `, created ${a.created}` : ""}) - continue this original task, not the latest Q&A:`,
     a.epic ? `- epic: ${clip(a.epic, 240)}` : "",
     a.subtask ? `- subtask: ${clip(a.subtask, 180)}` : "",
+    a.subtasks ? `- subtasks: ${clip(a.subtasks, 240)}` : "",
+    a.questions ? `- owner questions: ${clip(a.questions, 180)}` : "",
+    a.supplements ? `- supplements (read on demand): ${clip(a.supplements, 180)}` : "",
     a.task ? `- task (owner's words): ${clip(a.task, 220)}` : "",
     a.constraints ? `- constraints: ${clip(a.constraints, 180)}` : "",
     a.next ? `- next: ${clip(a.next, 180)}` : "",
@@ -1213,6 +1249,9 @@ export function applyOwnerTurn(anchor, text, now = Date.now(), ts = "") {
       task: t,
       distilled: "",
       constraints: "",
+      subtasks: "",
+      questions: "",
+      supplements: "",
       next: "Confirm the new task and persist its first unit.",
       applied: marker,
     }
@@ -1256,6 +1295,9 @@ export function maintainAnchor(proj, sessionId, msgs, now = Date.now(), opts = {
     distilled: "",
     constraints: "",
     decisions: "",
+    subtasks: "",
+    questions: "",
+    supplements: "",
     next: "",
     applied: messageMarker(chosen.text, chosen.ts),
   }
@@ -1711,10 +1753,8 @@ export function handle(event, input, env = process.env, now = Date.now()) {
       if (which) {
         if (which === 3) st.deltaEpoch = st.epoch
         else st.nudges = which
-        // Only a persist made after the latest first nudge backs a claim: an earlier write is stale.
-        // A claim is backed only by a persist write at or after this floor (token reading of the write):
-        // a first nudge accepts a write from just before it (inside the fresh span) but not an earlier
-        // cycle's; a delta nudge needs a write after the nudge itself.
+        // verifyFloor is retained for optional freshness checks; a claim is backed by any persist
+        // write observed in this epoch (since the last compaction), including pre-nudge writes.
         if (which === 1) {
           st.claimedEpoch = -1 // an earlier cycle's unbacked claim is not this cycle's
           st.verifyFloor = Math.max(0, threshold - PERSIST_FRESH_TOKENS, st.persistedEpoch === st.epoch ? st.persistedTokens + 1 : 0)

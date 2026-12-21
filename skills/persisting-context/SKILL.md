@@ -33,10 +33,20 @@ unless the project deliberately commits them.
 
 One fact each: what changed, why, the current state, and the exact next action. A unit is not a
 transcript of tool output, a list of resolved dead ends, or anything the repo can tell you in
-seconds. Link a unit to the one it follows when the order matters.
+seconds. Keep persistence concise without losing detail: atomic, linked units with an explicit
+parent/child hierarchy (task anchor, plan, bead or unit) — split into linked units rather than
+dropping detail. Link a unit to the one it follows when the order matters.
 
 In-flight state also records where you are, what you tried that failed, and any still-open
 decision.
+
+## Dedupe before creating
+
+Before adding a bead, child bead, file unit or index row, check whether it already exists:
+`bd search <keywords>`, `bd list --status open`, then `bd children <epic>` / `bd show <parent>`.
+If a bead or child bead already covers the fact, append with `bd note <id> --stdin` and link it
+(`bd dep add` / `bd dep relate`, parent refs, index links) instead of creating a duplicate. For
+file units, check the index and slug collision first. Create only when the fact is truly absent.
 
 ## Beads: only when the project uses them
 
@@ -44,7 +54,7 @@ If the project has a `.beads/` directory and `bd` is on PATH, the tracker is the
 keep progress, blockers and decisions:
 
 - progress, blocker or next action on the bead in play -> `bd note <id> --stdin`
-- a durable, standalone decision -> `bd create "Decision: <slug>"`
+- a durable, standalone decision -> `bd create "Decision: <slug>"` after the dedupe check
 
 If `.beads/` exists but `bd` is not on PATH, do not call `bd`. Persist to the context files above;
 the hook says so and routes recovery there too. Beads is optional: apcc works without it, and a
@@ -60,8 +70,11 @@ End the persist reply with the marker as its last line:
 
 or `PERSISTED: none` when nothing needed saving. When the user asked for the persist, use the
 manual form exactly: `PERSISTED (manual): <n> units (<slugs>)`, or `PERSISTED (manual): none`.
+When the user asked to persist and compact, use `PERSISTED (manual+compact): <n> units (<slugs>)`.
 The stop hook reads only a marker at the very end of the reply; a quoted example in a code fence or
-mid-reply does not register. A persist never ends the turn: keep working afterwards.
+mid-reply does not register. The reply marker is `PERSISTED:`; the four-field
+`PERSIST: date | slug | destination | state` line belongs only to compaction summaries and
+recovery. A persist never ends the turn: keep working afterwards.
 
 ## Recovery order
 

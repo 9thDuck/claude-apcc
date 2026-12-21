@@ -179,7 +179,7 @@ test("armed gate: plain reads, persist-dir setup and stopping a background job p
     "mkdir -p .opencode/context && echo '.opencode/' >> .gitignore && rm -rf src", "mkdir -p .opencode/context && echo '.opencode/' > .gitignore"]) assert.equal(sh(c), false, c)
 })
 
-// review follow-up 1: a claim is backed only by a real persist write made after the latest first nudge
+// Persistence truth is disk evidence from this epoch (since the last compaction), not a post-nudge floor.
 test("a throwaway or command-output redirect into the persist dir does not back a PERSISTED claim", () => {
   for (const command of ["npm test >> .opencode/context/out.log", "cat src/a.ts >> .opencode/context/copy.md", "{ npm test; } >> .opencode/context/out.log", "ls -la 2>&1 >> .opencode/context/out.log", "git log --oneline > .opencode/context/log.txt"]) {
     const r = rigAt("proj", 133_000)
@@ -193,7 +193,7 @@ test("a throwaway or command-output redirect into the persist dir does not back 
   }
 })
 
-test("a persist write from early in the context, before the first nudge, does not back a later claim", () => {
+test("a persist write earlier in the epoch, before the first nudge, backs a later claim", () => {
   const r = rigAt("proj", 5_000)
   gate(r, "Write", { file_path: path.join(r.proj, ".opencode", "context", "session-notes.md") }, 1)
   r.setTokens(133_000)
@@ -201,8 +201,8 @@ test("a persist write from early in the context, before the first nudge, does no
   stopWith(r, "saved\n\nPERSISTED: 3 units (plan, decision, next)", 3)
   r.setTokens(145_000)
   pastGrace(r)
-  assert.ok(denied(gate(r, "Edit", { file_path: path.join(r.proj, "src", "a.ts") }, 4)), "gate stays armed")
-  assert.match(recover(r, 5), /not verified/i)
+  assert.ok(!denied(gate(r, "Edit", { file_path: path.join(r.proj, "src", "a.ts") }, 4)), "verified claim releases the gate")
+  assert.match(recover(r, 5), /: DONE/)
 })
 
 test("a real write after the nudge verifies a claim even when an older write exists", () => {
@@ -285,7 +285,7 @@ test("a persist write made just before the first nudge still backs the claim mad
   assert.match(recover(r, 4), /: DONE/)
 })
 
-test("a delta nudge needs a write after it: the earlier persist cannot back a bare delta claim", () => {
+test("a delta nudge claim is backed by the same-epoch persist write even with no newer write", () => {
   const r = rigAt("proj", 133_000)
   handle("nudge", r.input({ hook_event_name: "UserPromptSubmit" }), r.env, 1)
   gate(r, "Bash", { command: "echo 'cycle one saved' >> .opencode/context/session-notes.md" }, 2)
@@ -294,7 +294,7 @@ test("a delta nudge needs a write after it: the earlier persist cannot back a ba
   assert.ok(handle("nudge", r.input({ hook_event_name: "UserPromptSubmit" }), r.env, 4), "delta nudge")
   stopWith(r, "PERSISTED: 1 unit (delta)", 5)
   r.setTokens(146_000)
-  assert.match(recover(r, 6), /NOT DONE/)
+  assert.match(recover(r, 6), /: DONE/)
 })
 
 test("a delta nudge answered with a real write is verified", () => {
@@ -394,8 +394,7 @@ test("the not-backed deny text does not outlive a later real persist and a fresh
   assert.doesNotMatch(later.hookSpecificOutput.permissionDecisionReason, /not backed/)
 })
 
-// review 3, finding 3: a subagent write made before the main thread has any token reading is old by the time of a later claim
-test("a subagent write from before the first main-thread reading does not back a later claim", () => {
+test("a subagent write earlier in the epoch backs a later main-thread claim", () => {
   const r = rigAt("proj", 5_000)
   const notes = path.join(r.proj, ".opencode", "context", "session-notes.md")
   handle("gate", r.input({ tool_name: "Write", tool_input: { file_path: notes }, agent_id: "a1" }), r.env, 1)
@@ -403,5 +402,5 @@ test("a subagent write from before the first main-thread reading does not back a
   assert.ok(handle("nudge", r.input({ hook_event_name: "UserPromptSubmit" }), r.env, 2))
   stopWith(r, "PERSISTED: 2 units (x)", 3)
   r.setTokens(145_000)
-  assert.match(recover(r, 4), /NOT DONE/)
+  assert.match(recover(r, 4), /: DONE/)
 })
